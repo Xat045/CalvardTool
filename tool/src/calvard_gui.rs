@@ -168,6 +168,9 @@ struct App {
 	build_once: Option<Vec<String>>,
 	other_files: bool,
 	keep_failed: bool,
+	/// "Project folders" step of the picker (None — not chosen yet): applied to the project folder when
+	/// decompiling starts, not when chosen, so changing the project folder or game afterwards keeps it
+	sections: Option<bool>,
 	tex_dds: bool,
 	tables_json: bool,
 	skip_check: bool,
@@ -226,6 +229,7 @@ impl App {
 			tex_dds: st.get("tex_fmt") == Some("dds"),
 			other_files: st.get("other_files") == Some("1"),
 			keep_failed: st.get("keep_failed") != Some("0"),
+			sections: None,
 			tables_json: st.get("table_fmt") == Some("json"),
 			skip_check: false,
 			last_build: None,
@@ -355,7 +359,7 @@ impl App {
 		pk.other_files = self.other_files;
 		pk.keep_failed = self.keep_failed;
 		pk.tables_json = self.tables_json;
-		pk.sections = calvard_tool::calvard::jobs::uses_sections(std::path::Path::new(self.proj.trim()));
+		pk.sections = self.sections.unwrap_or_else(|| calvard_tool::calvard::jobs::uses_sections(std::path::Path::new(self.proj.trim())));
 		pk.proj = self.proj.clone();
 		self.pick = Some(pk);
 	}
@@ -455,6 +459,10 @@ impl App {
 		if compile && !confirmed && !o.rebuild && dst_mod.exists() && out_is_game {
 			self.dialog = Dialog::Ask(lformat!("Файл {} уже есть в папке игры и будет заменён.\nСделайте резервную копию, если её нет.\n\nПродолжить?", "The file {} already exists in the game folder and will be replaced.\nMake a backup if you don't have one.\n\nContinue?", dst_mod.display()), Action::Start(op));
 			return;
+		}
+		// "Project folders" — into the project folder set now
+		if !compile && let Some(on) = self.sections {
+			apply_sections(&self.proj, on);
 		}
 		self.save_settings();
 		self.log.clear();
@@ -642,9 +650,16 @@ impl App {
 			let fy = y + label_h + 5.0;
 			{
 				let mut r = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(x0, fy), Vec2::new(cw, 36.0))));
+				// no game change while decompiling or building: each game has its own project and output folders
+				if busy {
+					r.disable();
+				}
 				let items: Vec<String> = game_items().iter().map(|s| s.to_string()).collect();
 				let old = self.game_sel;
-				if combo(&mut r, &p, "game", &items, &mut self.game_sel, cw, 36.0, 8, f_body(13.5)) {
+				if combo(&mut r, &p, "game", &items, &mut self.game_sel, cw, 36.0, 8, f_body(13.5)) && busy {
+					// the list was open before the start — ignore the choice
+					self.game_sel = old;
+				} else if self.game_sel != old {
 					self.on_game_changed(old);
 					if let Some(g) = sel_game(self.game_sel) {
 						self.flash(&lformat!("Папки проекта и сборки — для {}", "Project and output folders: for {}", g.name()));
@@ -962,7 +977,7 @@ impl eframe::App for App {
 							self.other_files = pk.other_files;
 							self.keep_failed = pk.keep_failed;
 							self.tables_json = pk.tables_json;
-							apply_sections(&self.proj, pk.sections);
+							self.sections = Some(pk.sections);
 							self.save_settings();
 							self.dec_sel = Some((pk.dir.clone(), pk.items));
 							self.flash(&lformat!("Выбрано для разборки: {n}", "Selected to decompile: {n}"));
