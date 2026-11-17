@@ -307,6 +307,30 @@ fn cell(d: &calamine::Data) -> String {
 	}
 }
 
+/// Excel codes "_xHHHH_" -> characters. Excel and the workbook writer hide control characters this way ("_x000D_" is \r),
+/// and write real "_x000D_" text as "_x005F_x000D_"; the workbook reader does not decode them.
+fn excel_unescape(s: &str) -> String {
+	if !s.contains("_x") {
+		return s.to_string();
+	}
+	let b = s.as_bytes();
+	let mut out = String::with_capacity(s.len());
+	let mut i = 0;
+	while i < b.len() {
+		if b[i] == b'_' && i + 7 <= b.len() && b[i + 1] == b'x' && b[i + 6] == b'_' && b[i + 2..i + 6].iter().all(|c| c.is_ascii_hexdigit()) {
+			if let Some(c) = u32::from_str_radix(&s[i + 2..i + 6], 16).ok().and_then(char::from_u32) {
+				out.push(c);
+				i += 7;
+				continue;
+			}
+		}
+		let ch = s[i..].chars().next().unwrap();
+		out.push(ch);
+		i += ch.len_utf8();
+	}
+	out
+}
+
 pub fn read_book(book: &[u8]) -> Result<Vec<(String, String, usize, usize)>, String> {
 	use calamine::{Reader, Xlsx};
 	let mut wb: Xlsx<_> = calamine::open_workbook_from_rs(std::io::Cursor::new(book.to_vec())).map_err(|e| lformat!("не удалось открыть Excel: {e}", "could not open Excel: {e}"))?;
@@ -317,7 +341,7 @@ pub fn read_book(book: &[u8]) -> Result<Vec<(String, String, usize, usize)>, Str
 		if id.trim().is_empty() {
 			continue;
 		}
-		let text = row.get(1).map(cell).unwrap_or_default().replace("\r\n", "\n");
+		let text = excel_unescape(&row.get(1).map(cell).unwrap_or_default()).replace("\r\n", "\n");
 		let pos: usize = row.get(3).map(cell).unwrap_or_default().trim().parse().map_err(|_| lformat!("строка {}: повреждён служебный столбец D", "line {}: service column D is damaged", r + 1))?;
 		out.push((id, text, pos, r + 1));
 	}
@@ -366,7 +390,7 @@ pub fn compile_checked(book: &[u8], orig: &[u8]) -> Result<(Vec<u8>, Vec<String>
 		}
 		let p = u64at(orig, pos).map_err(|_| lformat!("строка {r} ({id}): неверная позиция", "line {r} ({id}): invalid position"))? as usize;
 		let old = read_cstr(orig, p).ok_or_else(|| lformat!("строка {r} ({id}): исходная таблица не совпадает с книгой — декомпилируйте заново", "line {r} ({id}): the source table doesn't match the workbook, decompile again"))?;
-		if old == text {
+		if old == text || old.replace("\r\n", "\n") == text {
 			continue;
 		}
 		if tech.contains(&field_key(&id)) {
