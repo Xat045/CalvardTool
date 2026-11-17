@@ -97,6 +97,17 @@ pub(super) fn known_text_section(name: &str) -> bool {
 	})
 }
 
+/// A field marked in the schema as "always text" (third element "text"): never treat it as technical, even if
+/// its values look like codes (labels in capitals, years like S1208). Key: "Section.field".
+pub(super) fn always_text(key: &str) -> bool {
+	let Some((sec, field)) = key.split_once('.') else { return false };
+	with_schemas(|db| {
+		db.get(sec).and_then(|v| v.as_array()).into_iter().flatten().any(|s| {
+			s["text"].as_array().into_iter().flatten().any(|t| t[1].as_str() == Some(field) && t[2].as_str() == Some("text"))
+		})
+	})
+}
+
 fn fields_for(d: &[u8], h: &Header, data_end: usize) -> Option<Vec<(usize, String)>> {
 	if let Some(f) = text_fields(&h.name, h.len) {
 		return Some(f);
@@ -147,8 +158,11 @@ fn read_cstr(d: &[u8], p: usize) -> Option<&str> {
 	Some(s)
 }
 
+/// A hyphenated title with a capital letter (Packard-360R) is a name, not a code.
 pub(super) fn identifier(s: &str) -> bool {
-	s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.' || c == b'-')
+	let name = s.contains('-') && !s.contains('_') && !s.contains('.') && s.bytes().any(|c| c.is_ascii_uppercase());
+	!name
+		&& s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.' || c == b'-')
 		&& (s.contains('_') || (s.bytes().any(|c| c.is_ascii_lowercase()) && s.bytes().any(|c| c.is_ascii_digit())))
 }
 
@@ -208,7 +222,9 @@ pub(super) fn technical_set(rows: &[(String, String)]) -> std::collections::Hash
 			&& (text.bytes().all(|c| !c.is_ascii_uppercase())
 				|| text.contains('_')
 				|| text.contains('.')
-				|| (text.len() <= 4 && text.bytes().all(|c| c.is_ascii_uppercase())));
+				|| (text.len() <= 4 && text.bytes().all(|c| c.is_ascii_uppercase()))
+				// flags of capital letters and digits: EO7, 7OSEL
+				|| (text.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) && text.bytes().any(|c| c.is_ascii_digit()) && text.bytes().any(|c| c.is_ascii_uppercase())));
 		if code {
 			e.1 += 1;
 		}
@@ -216,8 +232,8 @@ pub(super) fn technical_set(rows: &[(String, String)]) -> std::collections::Hash
 	by.into_iter()
 		.filter(|(k, (n, tok))| {
 			let f = k.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-			let by_name = ["model", "face", "script", "animation", "ai_file", "motion"].contains(&f.as_str()) || f.starts_with("file");
-			by_name || (*n >= 3 && *tok * 10 >= *n * 9)
+			let by_name = ["model", "face", "script", "animation", "ai_file", "motion"].contains(&f.as_str()) || f.starts_with("file") || f.starts_with("ai_");
+			!always_text(k) && (by_name || (*n >= 3 && *tok * 10 >= *n * 9))
 		})
 		.map(|(k, _)| k)
 		.collect()
