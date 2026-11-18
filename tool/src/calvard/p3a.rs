@@ -259,6 +259,31 @@ pub fn write(files: &[(String, Vec<u8>)]) -> Vec<u8> {
 	out
 }
 
+/// Size of the archive after `rebuild`, without writing it: replaced files are LZ4 and usually bigger
+/// than in the game's archive (zstd), so a rebuilt archive can be noticeably bigger than the original.
+pub fn rebuilt_size(src: &Archive, replace: &std::collections::HashMap<String, Spooled>) -> u64 {
+	let round = |x: u64| x.div_ceil(64) * 64;
+	let mut seen = 0usize;
+	let mut total: u64 = 0;
+	for e in &src.entries {
+		match replace.get(&e.name.to_lowercase()) {
+			Some(s) => {
+				seen += 1;
+				total += round(s.cmp_size);
+			}
+			None => total += round(e.cmp_size),
+		}
+	}
+	let added: u64 = if seen < replace.len() {
+		let names: std::collections::HashSet<String> = src.entries.iter().map(|e| e.name.to_lowercase()).collect();
+		replace.iter().filter(|(k, _)| !names.contains(*k)).map(|(_, s)| round(s.cmp_size) + src.esize as u64).sum()
+	} else {
+		0
+	};
+	let dict = src.dict_block.as_ref().map_or(0, |d| d.len()) as u64;
+	round(src.head.len() as u64 + src.toc.len() as u64 + dict) + total + added
+}
+
 pub fn rebuild(src: &Archive, replace: &std::collections::HashMap<String, Spooled>, spool: &Spool, out: &Path) -> Result<(usize, usize), String> {
 	let esize = src.esize;
 	let mut toc = src.toc.clone();

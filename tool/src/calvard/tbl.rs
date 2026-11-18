@@ -74,7 +74,7 @@ pub fn text_field_names(name: &str) -> Vec<String> {
 	})
 }
 
-fn text_fields(name: &str, len: usize) -> Option<Vec<(usize, String)>> {
+pub(super) fn text_fields(name: &str, len: usize) -> Option<Vec<(usize, String)>> {
 	with_schemas(|db| {
 		let list = db.get(name)?.as_array()?;
 		let pick = list
@@ -402,6 +402,21 @@ pub fn compile_checked(book: &[u8], orig: &[u8]) -> Result<(Vec<u8>, Vec<String>
 	let mut added: HashMap<String, u64> = HashMap::new();
 	for (id, text, pos, r) in rows {
 		if fields_at.get(&pos) != Some(&id) {
+			// workbook from an older schema: the field was dropped from translation because it is not text but a list
+			// of numbers (t_free_dungeon in Daybreak II, t_itemhelp and t_hollowcore in Horizon: an empty list points at
+			// another field's string, which is translated in its own field). Writing there would damage the data:
+			// the edit is skipped and logged
+			let field = id.rsplit('.').next().unwrap_or("");
+			let retired = id.split_once('#').is_some_and(|(sec, _)| {
+				fields_at.values().any(|v| v.starts_with(&format!("{sec}#"))) && !fields_at.values().any(|v| v.starts_with(&format!("{sec}#")) && v.ends_with(&format!(".{field}")))
+			});
+			if retired {
+				let same = u64at(orig, pos).ok().and_then(|p| read_cstr(orig, p as usize)).is_some_and(|old| old == text || old.replace("\r\n", "\n") == text);
+				if !same {
+					skipped.push(lformat!("{id}: поле больше не переводится (это не текст) — правка «{text}» не попадёт в игру", "{id}: this field is no longer translated (it is not text), the edit \"{text}\" won't reach the game"));
+				}
+				continue;
+			}
 			return Err(lformat!("строка {r} ({id}): книга не подходит к этой таблице (или испорчен служебный столбец D) — декомпилируйте заново", "line {r} ({id}): the workbook doesn't fit this table (or service column D is damaged), decompile again"));
 		}
 		let p = u64at(orig, pos).map_err(|_| lformat!("строка {r} ({id}): неверная позиция", "line {r} ({id}): invalid position"))? as usize;

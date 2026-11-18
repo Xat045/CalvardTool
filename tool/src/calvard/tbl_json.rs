@@ -423,12 +423,35 @@ pub fn compile(src: &[u8], orig: &[u8]) -> Result<Vec<u8>, String> {
 	Ok(o.b)
 }
 
+/// Record size of a section whose fields were found from the data (names like field8, int16, float20, short4,
+/// byte6); None if the record has a field with another name (a section with a schema).
+fn auto_len(row: &Map<String, Value>) -> Option<usize> {
+	let mut len = 0;
+	for k in row.keys() {
+		let (n, size) = [("field", 8), ("int", 4), ("float", 4), ("short", 2), ("byte", 1)]
+			.iter()
+			.find_map(|(p, size)| k.strip_prefix(p).and_then(|n| n.parse::<usize>().ok()).map(|n| (n, *size)))?;
+		len = len.max(n + size);
+	}
+	Some(len)
+}
+
 pub fn texts(doc: &Value) -> Vec<(String, String)> {
 	let mut out = Vec::new();
 	for block in doc.get("data").and_then(|v| v.as_array()).into_iter().flatten() {
 		let Some(name) = block.get("name").and_then(|v| v.as_str()) else { continue };
 		let names = super::tbl::text_field_names(name);
 		let rows = block.get("data").and_then(|v| v.as_array()).map_or(&[][..], |a| a.as_slice());
+		// a section whose fields were found from the data, while the Excel schema has text fields for this record
+		// size: field<offset> gets the same name as in Excel
+		let excel = rows.first().and_then(|r| r.as_object()).and_then(|m| super::tbl::text_fields(name, auto_len(m)?));
+		let id_of = |k: &str| -> String {
+			let off = k.strip_prefix("field").and_then(|n| n.parse::<usize>().ok());
+			match (off, &excel) {
+				(Some(off), Some(f)) => f.iter().find(|(o, _)| *o == off).map_or_else(|| k.to_string(), |(_, n)| n.clone()),
+				_ => k.to_string(),
+			}
+		};
 		let found = |k: &str| {
 			k.strip_prefix("field").is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
 				&& super::tbl::known_text_section(name)
@@ -438,7 +461,7 @@ pub fn texts(doc: &Value) -> Vec<(String, String)> {
 			let Some(m) = row.as_object() else { continue };
 			for (k, v) in m {
 				if let Some(t) = v.as_str().filter(|t| !t.is_empty() && (names.iter().any(|n| n == k) || found(k)) && !super::tbl::identifier(t) && !t.chars().any(|c| c.is_control() && c != '\n')) {
-					out.push((format!("{name}#{i}.{k}"), t.to_string()));
+					out.push((format!("{name}#{i}.{}", id_of(k)), t.to_string()));
 				}
 			}
 		}

@@ -1224,7 +1224,15 @@ fn compile_one(o: &Options, sink: &dyn Sink) -> Summary {
 			sink.log(tr("Изменённых файлов для архивов нет — архивы не пересобирались.", "No changed files for the archives: archives were not rebuilt."));
 		}
 		let src_of = |label: &String| arch.get(label).map(PathBuf::from).filter(|p| p.is_file()).unwrap_or_else(|| o.game_dir.join(format!("{label}.p3a")));
-		let need: u64 = by_label.keys().map(|l| std::fs::metadata(src_of(l)).map(|m| m.len()).unwrap_or(0)).sum();
+		// exact size of each rebuilt archive: replaced files are LZ4 and usually bigger than the game's zstd ones,
+		// so a rebuilt texture archive can be noticeably bigger than the original
+		let need: u64 = by_label
+			.iter()
+			.map(|(l, rep)| match p3a::Archive::open(&src_of(l)) {
+				Ok(a) => p3a::rebuilt_size(&a, rep),
+				Err(_) => std::fs::metadata(src_of(l)).map(|m| m.len()).unwrap_or(0),
+			})
+			.sum();
 		if let Some(free) = free_space(&o.out_dir).filter(|&f| f < need + (need >> 5)) {
 			s.failed += 1;
 			sink.log(&lformat!("✖ НЕ ХВАТИТ МЕСТА: архивы ({}) займут ≈ {:.1} ГБ, а на диске папки для собранного свободно {:.1} ГБ. Архивы не собирались — освободите место или выберите другую папку.", "✖ NOT ENOUGH SPACE: the archives ({}) need ≈ {:.1} GB, but the output folder's disk has {:.1} GB free. The archives were not built: free some space or choose another folder.",
@@ -1239,12 +1247,14 @@ fn compile_one(o: &Options, sink: &dyn Sink) -> Summary {
 			let a = match p3a::Archive::open(&src_path) {
 				Ok(a) => a,
 				Err(e) => {
+					s.failed += 1;
 					sink.log(&lformat!("✖ {label}: нет исходного архива ({e}). Укажите папку игры или файл, из которого декомпилировали.", "✖ {label}: no source archive ({e}). Choose the game folder or the file you decompiled from."));
 					continue;
 				}
 			};
 			let dst = o.out_dir.join(format!("{label}.p3a"));
 			if same_file(&dst, &src_path) {
+				s.failed += 1;
 				sink.log(&lformat!("✖ {}: нельзя собирать поверх исходного архива — выберите другую папку для собранного", "✖ {}: can't build over the source archive, choose another output folder", dst.display()));
 				continue;
 			}
@@ -1262,7 +1272,10 @@ fn compile_one(o: &Options, sink: &dyn Sink) -> Summary {
 						}
 					}
 				}
-				Err(e) => sink.log(&format!("✖ {label}.p3a: {e}")),
+				Err(e) => {
+					s.failed += 1;
+					sink.log(&format!("✖ {label}.p3a: {e}"));
+				}
 			}
 		}
 		for (v, d) in yaml_out.into_inner().unwrap() {
@@ -1270,7 +1283,10 @@ fn compile_one(o: &Options, sink: &dyn Sink) -> Summary {
 			let _ = std::fs::create_dir_all(dst.parent().unwrap());
 			match write_atomic(&dst, &d) {
 				Ok(()) => sink.log(&lformat!("Файл интерфейса: {}", "Interface file: {}", dst.display())),
-				Err(e) => sink.log(&lformat!("✖ не удалось записать {}: {e}", "✖ could not write {}: {e}", dst.display())),
+				Err(e) => {
+					s.failed += 1;
+					sink.log(&lformat!("✖ не удалось записать {}: {e}", "✖ could not write {}: {e}", dst.display()));
+				}
 			}
 		}
 		sink.log(tr("Пересобраны только архивы, в которых что-то изменено. Скопируйте их в папку игры с заменой (оригиналы сохраните).", "Only archives with changes were rebuilt. Copy them into the game folder, replacing the files (keep the originals)."));
@@ -1324,7 +1340,10 @@ fn compile_one(o: &Options, sink: &dyn Sink) -> Summary {
 					}
 				}
 			}
-			Some(Err(e)) => sink.log(&lformat!("✖ не удалось записать {}: {e}", "✖ could not write {}: {e}", dst.display())),
+			Some(Err(e)) => {
+				s.failed += 1;
+				sink.log(&lformat!("✖ не удалось записать {}: {e}", "✖ could not write {}: {e}", dst.display()));
+			}
 		}
 		let n_scena = packed.iter().filter(|x| kind_of(&x.0) == Some(Kind::Scena)).count();
 		if n_scena < 1000 && packed.len() < 1000 {
@@ -1337,7 +1356,10 @@ fn compile_one(o: &Options, sink: &dyn Sink) -> Summary {
 		let _ = std::fs::create_dir_all(dst.parent().unwrap());
 		match write_atomic(&dst, &d) {
 			Ok(()) => sink.log(&lformat!("Файл интерфейса: {}", "Interface file: {}", dst.display())),
-			Err(e) => sink.log(&lformat!("✖ не удалось записать {}: {e}", "✖ could not write {}: {e}", dst.display())),
+			Err(e) => {
+				s.failed += 1;
+				sink.log(&lformat!("✖ не удалось записать {}: {e}", "✖ could not write {}: {e}", dst.display()));
+			}
 		}
 	}
 	report(sink, tr("сборка", "build"), &s);
