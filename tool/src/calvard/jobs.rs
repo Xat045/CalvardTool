@@ -825,13 +825,18 @@ fn decompile_one(o: &Options, sink: &dyn Sink) -> Summary {
 					Err(r) => return r,
 				},
 			},
-			Kind::Table if o.tables_json && matches!(tbl::decompile(&data, &pname), Ok((_, 0, _))) => {
-				if !o.other { return Outcome::Skip(None) }
-				k = Kind::Other;
-				(Vec::new(), None)
-			}
-			Kind::Table if o.tables_json => match tbl_json::decompile(&data) {
+			// a table without text has nothing to translate: it goes to the project only with "other files",
+			// but then as full JSON (all fields)
+			Kind::Table if !o.other && matches!(tbl::decompile(&data, &pname), Ok((_, 0, _))) => return Outcome::Skip(None),
+			Kind::Table if o.tables_json || matches!(tbl::decompile(&data, &pname), Ok((_, 0, _))) => match tbl_json::decompile(&data) {
 				Ok(j) => {
+					// textless table in .xlsx mode is still saved as .json (an .xlsx would have nothing to show)
+					if !pname.to_lowercase().ends_with(".json") {
+						pname = pname.strip_suffix(".xlsx").map_or(pname.clone(), |b| format!("{b}.json"));
+						if let Some(r) = check(&pname) {
+							return r;
+						}
+					}
 					if let Err(e) = save_orig() { return Outcome::Fail(e) }
 					(j, None)
 				}
@@ -841,11 +846,6 @@ fn decompile_one(o: &Options, sink: &dyn Sink) -> Summary {
 				},
 			},
 			Kind::Table => match tbl::decompile(&data, &pname) {
-				Ok((_, 0, _)) => {
-					if !o.other { return Outcome::Skip(None) }
-					k = Kind::Other;
-					(Vec::new(), None)
-				}
 				Ok((book, _, _missing)) => {
 					if let Err(e) = save_orig() { return Outcome::Fail(e) }
 					(book, None)
@@ -867,7 +867,8 @@ fn decompile_one(o: &Options, sink: &dyn Sink) -> Summary {
 			},
 			Kind::Yaml | Kind::Other => (data.clone(), None),
 		};
-		let (bytes, dst) = if k == Kind::Other && k != first_kind {
+		let dst = o.proj_dir.join(&pname);
+		let (bytes, dst) =if k == Kind::Other && k != first_kind {
 			pname = folder_join(v.clone());
 			if let Some(r) = check(&pname) {
 				return r;
