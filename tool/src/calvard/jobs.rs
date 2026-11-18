@@ -808,6 +808,9 @@ fn decompile_one(o: &Options, sink: &dyn Sink) -> Summary {
 		let first_kind = k;
 		let mut json_warn = None;
 		let failed = |e: String| -> Result<Option<String>, Outcome> { if o.keep_failed { Ok(Some(lformat!("{e}, в проекте как есть", "{e}, copied to the project as it is"))) } else { Err(Outcome::Skip(Some(lformat!("{e} — пропущен", "{e}: skipped")))) } };
+		// the table is unpacked to a book once: the same result tells whether it has text
+		let mut tbl_res = (k == Kind::Table).then(|| tbl::decompile(&data, &pname));
+		let textless = matches!(tbl_res, Some(Ok((_, 0, _))));
 		let (bytes, warn): (Vec<u8>, Option<String>) = match k {
 			Kind::Scena => match scena::decompile(&data) {
 				Ok((json, _)) => {
@@ -827,8 +830,8 @@ fn decompile_one(o: &Options, sink: &dyn Sink) -> Summary {
 			},
 			// a table without text has nothing to translate: it goes to the project only with "other files",
 			// but then as full JSON (all fields)
-			Kind::Table if !o.other && matches!(tbl::decompile(&data, &pname), Ok((_, 0, _))) => return Outcome::Skip(None),
-			Kind::Table if o.tables_json || matches!(tbl::decompile(&data, &pname), Ok((_, 0, _))) => match tbl_json::decompile(&data) {
+			Kind::Table if !o.other && textless => return Outcome::Skip(None),
+			Kind::Table if o.tables_json || textless => match tbl_json::decompile(&data) {
 				Ok(j) => {
 					// textless table in .xlsx mode is still saved as .json (an .xlsx would have nothing to show)
 					if !pname.to_lowercase().ends_with(".json") {
@@ -845,7 +848,7 @@ fn decompile_one(o: &Options, sink: &dyn Sink) -> Summary {
 					Err(r) => return r,
 				},
 			},
-			Kind::Table => match tbl::decompile(&data, &pname) {
+			Kind::Table => match tbl_res.take().unwrap_or_else(|| tbl::decompile(&data, &pname)) {
 				Ok((book, _, _missing)) => {
 					if let Err(e) = save_orig() { return Outcome::Fail(e) }
 					(book, None)
@@ -888,7 +891,20 @@ fn decompile_one(o: &Options, sink: &dyn Sink) -> Summary {
 		if let Some((sz, t)) = stamp(&dst) {
 			state.lock().unwrap().insert(pname.clone(), (sig, sz, t));
 		}
-		manifest.lock().unwrap().map.insert(pname, fnv(&bytes));
+		manifest.lock().unwrap().map.insert(pname.clone(), fnv(&bytes));
+		// a textless table is now .json, but an earlier decompile kept it as-is: if that old copy is untouched,
+		// remove it so the project does not hold two copies of one game file
+		if k == Kind::Table && folder_join(v.clone()) != pname {
+			let raw = folder_join(v.clone());
+			let rp = o.proj_dir.join(&raw);
+			let known = manifest.lock().unwrap().map.get(&raw).copied();
+			if known.is_some() && std::fs::read(&rp).map(|d| fnv(&d)).ok() == known {
+				let _ = std::fs::remove_file(&rp);
+				manifest.lock().unwrap().map.remove(&raw);
+				paths.lock().unwrap().remove(&raw);
+				state.lock().unwrap().remove(&raw);
+			}
+		}
 		Outcome::Ok(warn)
 	});
 	manifest.into_inner().unwrap().save(&o.proj_dir);
