@@ -5,6 +5,7 @@ use calvard_tool::{leprintln, lformat, lprintln};
 use calvard_tool::lang::tr;
 
 mod gui_common;
+mod extra;
 mod calvard_compare_gui;
 mod calvard_buttons;
 
