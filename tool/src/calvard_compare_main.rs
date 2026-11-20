@@ -10,6 +10,7 @@ mod calvard_compare_gui;
 mod calvard_buttons;
 
 fn main() {
+	extra::init();
 	let args: Vec<String> = std::env::args().skip(1).collect();
 	if args.is_empty() && (cfg!(windows) || std::env::var("KISEKI_GUI").is_ok()) {
 		calvard_compare_gui::run_main();
