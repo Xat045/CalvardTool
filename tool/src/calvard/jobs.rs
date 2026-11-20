@@ -1079,14 +1079,16 @@ fn compile_one(o: &Options, sink: &dyn Sink) -> Summary {
 		};
 		let vpath = vpath.to_lowercase();
 		if k == Kind::Other {
-			if untouched(&pname, &f) {
+			// other files go into the mod only if you changed them; a texture unpacked as .dds is always built
+			if !vpath.ends_with(".dds") && untouched(&pname, &f) {
 				continue;
 			}
 			tasks.push((pname, vpath, k, f));
 			continue;
 		}
 		if !enabled(o, k) || !mask_ok(o, &vpath) { continue }
-		if o.only_changed && (k == Kind::Yaml || originals.contains_key(&vpath))
+		// textures are always built, edited or not ("only changed" does not apply to them)
+		if o.only_changed && k != Kind::Texture && (k == Kind::Yaml || originals.contains_key(&vpath))
 			&& untouched(&pname, &f) {
 				unchanged += 1;
 				continue;
