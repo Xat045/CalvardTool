@@ -1,3 +1,7 @@
+//! Batch jobs: decompile, build and extract for Trails through Daybreak, Daybreak II, Trails beyond the Horizon.
+//!
+//! Пакетная обработка: Trails through Daybreak, Daybreak II, Trails beyond the Horizon.
+
 #[allow(unused_imports)]
 use crate::{leprintln, lformat, lprintln};
 #[allow(unused_imports)]
@@ -9,11 +13,20 @@ use std::sync::{Arc, Mutex};
 
 use super::{dds, p3a, scena, tbl, tbl_json};
 
+/// Where a job writes its log and progress (the program window or the console).
+///
+/// Куда задание пишет журнал и ход работы (окно программы или консоль).
 pub trait Sink: Sync {
 	fn log(&self, s: &str);
 	fn progress(&self, done: usize, total: usize);
 	fn cancelled(&self) -> bool { false }
+	/// which file is being processed (for the window's status line: the name and how many are left)
+	///
+	/// какой файл сейчас в работе (для строки состояния окна: имя и сколько осталось)
 	fn current(&self, _name: &str) {}
+	/// how long a file took (for LOG\LOG.txt next to the program)
+	///
+	/// сколько шёл файл (для LOG\LOG.txt рядом с программой)
 	fn file_time(&self, _name: &str, _d: std::time::Duration) {}
 }
 
@@ -27,6 +40,9 @@ fn wildcard(pat: &[char], s: &[char]) -> bool {
 	}
 }
 
+/// Whether a file name (without extension) matches the mask.
+///
+/// Совпадает ли имя файла (без расширения) с маской.
 pub fn mask_match(mask: &str, stem: &str) -> bool {
 	let pats: Vec<&str> = mask.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|p| !p.is_empty()).collect();
 	if pats.is_empty() {
@@ -44,14 +60,29 @@ pub fn mask_match(mask: &str, stem: &str) -> bool {
 pub const MANIFEST: &str = ".kiseki_manifest.tsv";
 pub const PATHS: &str = ".kiseki_paths.tsv";
 pub const STATE: &str = ".kiseki_state.tsv";
+/// project folder (archive name) -> archive file it was decompiled from
+///
+/// папка проекта (имя архива) -> файл архива, из которого она декомпилирована
 pub const ARCHIVES: &str = ".kiseki_archives.tsv";
+/// paths of files taken from archives in the mods folder (a build "as a mod" includes them whole)
+///
+/// пути файлов, взятых из архивов папки mods (в сборке «модом» они входят в мод целиком)
 pub const MODFILES: &str = ".kiseki_modfiles.tsv";
 pub const ORIG_DIR: &str = "_original";
 pub const EXTRACT_DIR: &str = "_extracted";
 pub const LIST_FILE: &str = "game_file_list.txt";
+/// the game's English files replaced by an installed mod (so Compare can use one project folder for both languages)
+///
+/// английские файлы игры, которые заменены установленным модом (для Сверки — «та же папка проекта»)
 pub const ENGLISH_DIR: &str = "_english";
 const ENGLISH_STATE: &str = ".kiseki_english.tsv";
 
+/// Older names of the project's service files (.kai_*, before they became .kiseki_*): an old file in the project
+/// folder (and its subfolders, up to 3 levels) is renamed to the new name if the new one doesn't exist yet.
+///
+/// Прежние имена служебных файлов проекта (.kai_*, до переименования в .kiseki_*): «Kai» — азиатское название
+/// Horizon, а программы для всех игр. Старый файл в папке проекта (и во вложенных папках, до 3 уровней)
+/// переименовывается в новый, если нового ещё нет.
 pub fn migrate_service_names(dir: &Path) {
 	fn walk(d: &Path, depth: usize) {
 		for n in ["manifest.tsv", "paths.tsv", "state.tsv", "archives.tsv", "modfiles.tsv", "english.tsv", "game.txt"] {
@@ -77,7 +108,13 @@ pub fn migrate_service_names(dir: &Path) {
 #[derive(Clone, Debug)]
 pub struct Options {
 	pub game_dir: PathBuf,
+	/// separate .p3a archives instead of the whole folder (empty: the whole game_dir)
+	///
+	/// отдельные архивы .p3a вместо всей папки (пусто — вся папка game_dir)
 	pub sources: Vec<PathBuf>,
+	/// build: true rebuilds the game archives themselves, false builds one mod in mods
+	///
+	/// сборка: true — пересобрать сами архивы игры, false — одним модом в mods
 	pub rebuild: bool,
 	pub proj_dir: PathBuf,
 	pub out_dir: PathBuf,
@@ -86,19 +123,46 @@ pub struct Options {
 	pub scena: bool,
 	pub tables: bool,
 	pub textures: bool,
+	/// decompile: textures as they are, in .dds (not converted to .png)
+	///
+	/// декомпиляция: текстуры как есть, в .dds (без перевода в .png)
 	pub tex_dds: bool,
+	/// decompile: tables to .json as in KuroTools (otherwise .xlsx)
+	///
+	/// декомпиляция: таблицы в .json, как в KuroTools (иначе .xlsx)
 	pub tables_json: bool,
+	/// build: first check the translation of the changed scenes and tables (service codes, placeholders); if broken, don't build
+	///
+	/// сборка: сначала проверить перевод изменённых сцен и таблиц (служебные коды, подстановки) — сломано: не собирать
 	pub check: bool,
+	/// other files (models, sounds, effects…) as they are, without conversion
+	///
+	/// остальные файлы (модели, звуки, эффекты…) — как есть, без преобразования
 	pub other: bool,
+	/// decompile: a file that can't be decompiled goes into the project as it is (otherwise it is skipped with a log entry)
+	///
+	/// декомпиляция: файл, который не разобрался, — в проект как есть (иначе пропустить, только запись в журнале)
 	pub keep_failed: bool,
 	pub mask: String,
 	pub only_changed: bool,
 	pub overwrite_edited: bool,
+	/// game; None: detect from the folder (kuro.exe, kuro2.exe, kai.exe…)
+	///
+	/// игра; None — определить по папке (kuro.exe, kuro2.exe, kai.exe…)
 	pub game: Option<super::game::Game>,
+	/// decompile: only these items of the game folder (lowercase: "script_eng.p3a", "mods/ru_mod.p3a", "multilanguage"); None: all
+	///
+	/// декомпиляция: только эти пункты папки игры (в нижнем регистре: «script_eng.p3a», «mods/ru_mod.p3a», «multilanguage»); None — всё
 	pub include: Option<Vec<String>>,
+	/// build: only project files with these path prefixes (lowercase, with "/" at the end); None: all
+	///
+	/// сборка: только файлы проекта с этими началами пути (в нижнем регистре, с «/» на конце); None — всё
 	pub build_only: Option<Vec<String>>,
 }
 
+/// Chooses the game for a job: the given one, otherwise detected from the game or project folder.
+///
+/// Выбрать игру для задания: явно указанная, иначе по папке игры или проекта.
 pub fn pick_game(o: &Options) -> super::game::Game {
 	use super::game;
 	let g = o
@@ -110,6 +174,9 @@ pub fn pick_game(o: &Options) -> super::game::Game {
 	g
 }
 
+/// The project folder is already used by another game; they must not be mixed.
+///
+/// Папка проекта уже занята другой игрой — нельзя смешивать.
 fn project_mismatch(o: &Options, g: super::game::Game) -> Option<String> {
 	use super::game::Game;
 	let pg = match std::fs::read_to_string(super::game::marker(&o.proj_dir)).ok().and_then(|s| Game::from_key(&s)) {
@@ -161,15 +228,31 @@ pub struct Summary {
 	pub skipped: usize,
 	pub failed: usize,
 	pub warnings: usize,
+	/// already done and unchanged
+	///
+	/// уже были готовы и не менялись
 	pub same: usize,
+	/// the build was stopped by the translation check: what is broken
+	///
+	/// сборка остановлена проверкой перевода: что сломано
 	pub check: Vec<String>,
 }
 
+/// Path of a loose file inside the game: leading folders are dropped up to a known one (script_en, table_en,
+/// multilanguage, asset…), since translation mods and other mods put files into a folder of their own.
+///
+/// Путь отдельного файла внутри игры: лишние папки в начале отбрасываются до знакомой (script_en, table_en,
+/// multilanguage, asset…) — русификаторы и моды кладут файлы в свою папку.
 fn loose_key(lrel: &str) -> Option<String> {
 	let parts: Vec<&str> = lrel.split('/').collect();
 	(0..parts.len()).map(|k| parts[k..].join("/")).find(|sub| kind_of(sub).is_some())
 }
 
+/// A loose file that is not in the scene / table / texture lists: taken as "other" (with the "other files" option),
+/// except the game's and the mod's service files (exe, dll, ini, readme…).
+///
+/// Отдельный файл, которого нет в списках сцен / таблиц / текстур: берётся как «прочий» (по галке «прочие файлы»),
+/// кроме служебных файлов игры и русификатора (exe, dll, ini, readme…).
 fn other_loose(lrel: &str) -> bool {
 	let ext = lrel.rsplit_once('.').map_or("", |x| x.1);
 	!matches!(ext, "exe" | "dll" | "ini" | "log" | "url" | "bat" | "cmd" | "txt" | "md" | "pdf" | "vdf" | "bak" | "lnk" | "zip" | "7z" | "rar")
@@ -191,6 +274,9 @@ fn kind_of(vpath: &str) -> Option<Kind> {
 	}
 }
 
+/// Whether the file has a fragment that looks like text: letters and spaces in a row (UTF-8), at least 2 words.
+///
+/// Есть ли в файле похожий на текст фрагмент: подряд буквы и пробелы (UTF-8), хотя бы 2 слова.
 fn has_text(d: &[u8]) -> bool {
 	for chunk in d.split(|&b| b == 0) {
 		if chunk.len() < 6 {
@@ -254,6 +340,9 @@ fn rel_str(p: &Path, base: &Path) -> String {
 
 pub const SECTIONS: [&str; 8] = ["Text for translation", "Mods", "Textures", "Voices", "Music and sounds", "Models", "Video", "Other"];
 
+/// Section of a project folder (archive name: script_en, image, bgm1, asset_common_model…).
+///
+/// Раздел папки проекта (имя архива: script_en, image, bgm1, asset_common_model…).
 pub fn section_of(folder: &str) -> &'static str {
 	let b = folder.to_lowercase();
 	let sound = |s: &str| s == "se" || s.starts_with("se_") || s.starts_with("vfx") || s.starts_with("bgm") || s.starts_with("sound") || s.starts_with("music");
@@ -276,10 +365,18 @@ pub fn section_of(folder: &str) -> &'static str {
 	}
 }
 
+/// The project folder has section folders: then each archive is its own project "<section>\<archive name>"
+/// (with its own _original and service files).
+///
+/// В папке проекта есть папки разделов: тогда каждый архив — свой проект «<раздел>\<имя архива>»
+/// (со своими _original и служебными файлами).
 pub fn uses_sections(proj: &Path) -> bool {
 	SECTIONS.iter().any(|s| proj.join(s).is_dir())
 }
 
+/// Projects inside the section folders: (path from the project folder, "Text for translation/script_en", folder).
+///
+/// Проекты в папках разделов: (путь от папки проекта «Текст для перевода/script_en», папка).
 pub fn section_projects(proj: &Path) -> Vec<(String, PathBuf)> {
 	let mut v = Vec::new();
 	for s in SECTIONS {
@@ -294,12 +391,18 @@ pub fn section_projects(proj: &Path) -> Vec<(String, PathBuf)> {
 	v
 }
 
+/// Folder name of an archive in a section: "pac/steam/script_en.pac" → script_en, "misc.p3a#bgm" → misc, "mods/ru_mod.p3a" → ru_mod.
+///
+/// Имя папки архива в разделе: «pac/steam/script_en.pac» → script_en, «misc.p3a#bgm» → misc, «mods/ru_mod.p3a» → ru_mod.
 fn item_name(key: &str) -> String {
 	let k = key.split('#').next().unwrap_or(key).trim_end_matches('/');
 	let last = k.rsplit('/').next().unwrap_or(k);
 	last.split('.').next().unwrap_or(last).to_string()
 }
 
+/// Project folder of an archive: the section where it already exists, otherwise its own section.
+///
+/// Папка проекта архива: уже есть в каком-то разделе — там, иначе — в своём разделе.
 pub fn section_project_for(proj: &Path, key: &str) -> PathBuf {
 	let name = item_name(key);
 	if let Some(s) = SECTIONS.iter().find(|s| proj.join(s).join(&name).is_dir()) {
@@ -331,12 +434,18 @@ impl Src {
 			Src::Packed(a, i) => a.read(&a.entries[*i]),
 		}
 	}
+	/// Folder in the project: the archive name (as in the game folder, without .p3a); empty for loose files.
+	///
+	/// Папка в проекте: имя архива (как в папке игры, без .p3a); у отдельных файлов — пусто.
 	fn folder(&self) -> &str {
 		match self {
 			Src::Loose(_) => "",
 			Src::Packed(a, _) => &a.label,
 		}
 	}
+	/// Signature of the source file: whether it changed since the last decompile.
+	///
+	/// Подпись исходного файла: изменился ли он с прошлой декомпиляции.
 	fn sig(&self) -> String {
 		match self {
 			Src::Loose(p) => stamp(p).map(|(s, t)| format!("{s}-{t}")).unwrap_or_default(),
@@ -351,6 +460,11 @@ impl Src {
 	}
 }
 
+/// All game files: path inside the game -> source (by priority: folder > mod > game archive).
+/// Which files to decompile: the whole folder or the chosen archives. (file, path relative to the game folder)
+///
+/// Все файлы игры: путь внутри игры -> источник (с учётом приоритета: папка > мод > архив игры).
+/// Какие файлы разбирать: вся папка или выбранные архивы. (файл, путь относительно папки игры)
 fn source_files(o: &Options) -> Vec<(PathBuf, String)> {
 	if o.sources.is_empty() {
 		let mut files = Vec::new();
@@ -378,6 +492,9 @@ fn source_files(o: &Options) -> Vec<(PathBuf, String)> {
 		.collect()
 }
 
+/// Folder the paths are relative to (for loose files, their folder).
+///
+/// Папка, относительно которой считаются пути (для отдельных файлов — их папка).
 pub fn source_base(o: &Options) -> PathBuf {
 	if o.sources.is_empty() {
 		return o.game_dir.clone();
@@ -396,6 +513,9 @@ fn index_game(o: &Options, sink: &dyn Sink) -> (BTreeMap<String, Src>, BTreeMap<
 	(a, b)
 }
 
+/// The same, plus the game files (dialogues and tables) replaced by a mod.
+///
+/// То же, плюс файлы игры (диалоги и таблицы), которые заменены модом.
 fn index_game3(o: &Options, sink: &dyn Sink) -> (BTreeMap<String, Src>, BTreeMap<String, Src>, BTreeMap<String, Src>) {
 	let files = source_files(o);
 	let mut base: BTreeMap<String, Src> = BTreeMap::new();
@@ -486,12 +606,20 @@ fn save_kv(p: &Path, m: &BTreeMap<String, String>) {
 	let _ = write_atomic(p, s.as_bytes());
 }
 
+/// Size and modification time of a file.
+///
+/// Размер и время изменения файла.
 fn stamp(p: &Path) -> Option<(u64, u64)> {
 	let m = std::fs::metadata(p).ok()?;
 	let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
 	Some((m.len(), t.as_secs() * 1_000_000_000 + t.subsec_nanos() as u64))
 }
 
+/// State of the project files: name -> (source signature, size, write time).
+/// Lets the program skip finished work and avoid rereading gigabytes when building.
+///
+/// Состояние файлов проекта: имя -> (подпись исходника, размер, время записи).
+/// Позволяет не переделывать готовое и не перечитывать гигабайты при сборке.
 fn load_state(dir: &Path) -> HashMap<String, (String, u64, u64)> {
 	let mut m = HashMap::new();
 	if let Ok(s) = std::fs::read_to_string(dir.join(STATE)) {
@@ -513,6 +641,9 @@ fn save_state(dir: &Path, m: &HashMap<String, (String, u64, u64)>) {
 	let _ = write_atomic(&dir.join(STATE), s.as_bytes());
 }
 
+/// What each project file is built into: name in the project -> (path inside the game, type).
+///
+/// Какой файл проекта во что собирается: имя в проекте -> (путь внутри игры, тип).
 fn load_paths(dir: &Path) -> BTreeMap<String, (String, Kind)> {
 	let mut m = BTreeMap::new();
 	if let Ok(s) = std::fs::read_to_string(dir.join(PATHS)) {
@@ -609,6 +740,11 @@ fn mask_ok(o: &Options, vpath: &str) -> bool {
 	mask_match(&o.mask, &stem(vpath)) || mask_match(&o.mask, name)
 }
 
+/// Translation check before building: changed scenes and tables against the originals in _original (their English
+/// text goes to a temporary folder next to the translation); the same as the error sections of the Compare checks.
+///
+/// Проверка перевода перед сборкой: изменённые сцены и таблицы против оригиналов из _original (их английский текст —
+/// во временную папку, рядом с переводом) — то же, что раздел «ошибка» автопроверок Сверки.
 fn check_translation(tasks: &[(String, String, Kind, PathBuf)], originals: &BTreeMap<String, PathBuf>) -> Vec<String> {
 	let tmp = std::env::temp_dir().join(format!("calvard_check_{}", std::process::id()));
 	let mut list = Vec::new();
@@ -633,6 +769,9 @@ fn check_translation(tasks: &[(String, String, Kind, PathBuf)], originals: &BTre
 	found
 }
 
+/// Writes to the log what is broken (the first 30) and what to do.
+///
+/// В журнал: что сломано (первые 30) и что делать.
 pub fn log_check(sink: &dyn Sink, found: &[String]) {
 	sink.log(&lformat!("✖ Сборка остановлена: в переводе сломаны служебные коды или подстановки — {}:", "✖ Build stopped: service codes or placeholders are broken in the translation: {}:", found.len()));
 	for f in found.iter().take(30) {
@@ -644,6 +783,9 @@ pub fn log_check(sink: &dyn Sink, found: &[String]) {
 	sink.log(tr("  Исправьте их (подробно — во вкладке «Проверки» Сверки) или соберите всё равно.", "  Fix them (details are in the Checks tab of CalvardCompare) or build anyway."));
 }
 
+/// Decompile. If the project folder has section folders, each archive goes into its own section folder (`section_project_for`).
+///
+/// Декомпиляция. В папке проекта есть папки разделов — каждый архив в свою папку раздела (`section_project_for`).
 fn decompile_run(o: &Options, sink: &dyn Sink) -> Summary {
 	if !o.sources.is_empty() || !uses_sections(&o.proj_dir) {
 		return decompile_one(o, sink);
@@ -928,6 +1070,11 @@ fn decompile_one(o: &Options, sink: &dyn Sink) -> Summary {
 	s
 }
 
+/// English versions of the dialogues and tables replaced by a mod go into `<project>/_english`, so Compare can use
+/// one project folder for both languages. Not for editing.
+///
+/// Английские версии диалогов и таблиц, которые заменены модом, — в `<проект>/_english`,
+/// чтобы в Сверке можно было указать одну папку проекта для обоих языков. Не для правки.
 fn english_originals(o: &Options, shadow: &BTreeMap<String, Src>, sink: &dyn Sink) {
 	let list: Vec<(&String, &Src, Kind)> = shadow
 		.iter()
@@ -982,6 +1129,13 @@ fn english_originals(o: &Options, shadow: &BTreeMap<String, Src>, sink: &dyn Sin
 	}
 }
 
+/// Build. The mod archive is always complete: everything in `_original` (the source files), with the rebuilt project
+/// files on top. The chosen types, the mask and "changed only" decide only what is rebuilt; the rest is taken from the
+/// original as it is.
+///
+/// Сборка. Архив мода всегда полный: всё, что лежит в `_original` (исходные файлы),
+/// плюс поверх — заново собранные файлы проекта. Выбор типов/маски и «только изменённые»
+/// определяют лишь то, что пересобирается; остальное берётся из оригинала как есть.
 fn compile_run(o: &Options, sink: &dyn Sink) -> Summary {
 	if !uses_sections(&o.proj_dir) {
 		return compile_one(o, sink);
@@ -1398,6 +1552,9 @@ fn compile_one(o: &Options, sink: &dyn Sink) -> Summary {
 	s
 }
 
+/// The same file, even if the paths are written differently (case, "..", a trailing "\\").
+///
+/// Один и тот же файл, даже если пути записаны по-разному (регистр, «..», «\» на конце).
 fn same_file(a: &Path, b: &Path) -> bool {
 	if a == b {
 		return true;
@@ -1411,12 +1568,22 @@ fn same_file(a: &Path, b: &Path) -> bool {
 	}
 }
 
+/// Mod file name without extension and without characters not allowed in Windows file names
+/// (otherwise "RU/MOD" made a subfolder and "RU:MOD" couldn't be written).
+///
+/// Имя файла мода без расширения и без символов, недопустимых в имени файла Windows
+/// (иначе «RU/MOD» создавал вложенную папку, а «RU:MOD» не записывался).
 pub fn mod_file_name(name: &str) -> String {
 	let n: String = name.trim().trim_end_matches(".p3a").chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
 	let n = n.trim().trim_end_matches('.').to_string();
 	if n.is_empty() { "KAI_MOD".to_string() } else { n }
 }
 
+/// Writes through a temporary file: if the program is closed in the middle, the old mod archive (or interface file)
+/// in the game folder is not left cut off.
+///
+/// Запись через временный файл: если программу закроют посреди записи, старый архив мода (или файл
+/// интерфейса) в папке игры не окажется обрезанным.
 fn write_atomic(dst: &Path, data: &[u8]) -> std::io::Result<()> {
 	let mut name = dst.file_name().map(|n| n.to_os_string()).unwrap_or_default();
 	name.push(".part");
@@ -1438,6 +1605,11 @@ fn walk_all(dir: &Path, out: &mut Vec<PathBuf>) {
 	}
 }
 
+/// Lists all files in the game archives and extracts the files matching the mask (models, textures and so on)
+/// into `<project folder>/_extracted/<archive name>/<path in archive>` without conversion.
+///
+/// Список всех файлов в архивах игры + извлечение файлов по маске (модели, текстуры и т.д.)
+/// в `<папка проекта>/_extracted/<имя архива>/<путь в архиве>` без преобразования.
 fn extract_run(o: &Options, sink: &dyn Sink) -> Summary {
 	migrate_service_names(&o.proj_dir);
 	if !o.game_dir.is_dir() {
@@ -1508,6 +1680,9 @@ fn extract_run(o: &Options, sink: &dyn Sink) -> Summary {
 	s
 }
 
+/// How many files and bytes a decompile will touch (for a warning before a large job).
+///
+/// Сколько файлов и байт затронет декомпиляция (для предупреждения перед большим объёмом).
 pub fn plan(o: &Options) -> (usize, u64) {
 	struct Quiet;
 	impl Sink for Quiet {
@@ -1527,6 +1702,13 @@ pub fn plan(o: &Options) -> (usize, u64) {
 	(n, size)
 }
 
+/// Free space on the disk of a folder (or of its nearest existing parent).
+/// Space needed to rebuild archives: the new archives plus the temporary file kept next to them while they are written.
+/// It holds only the changed files, so it is no larger than they are and no larger than the archives.
+///
+/// Свободное место на диске, где лежит папка (или ближайшая существующая родительская).
+/// Место для пересборки архивов: новые архивы плюс временный файл, который на время их записи лежит рядом.
+/// В нём только изменённые файлы, поэтому он не больше их самих и не больше архивов.
 pub fn rebuild_space(archives: u64, edited: u64) -> u64 {
 	let need = archives + edited.min(archives);
 	need + (need >> 5)
@@ -1557,6 +1739,9 @@ pub(crate) fn disk_full(msg: &str) -> bool {
 	msg.contains("os error 112") || msg.contains("os error 28") || msg.to_lowercase().contains("no space left")
 }
 
+/// How many of each kind were found.
+///
+/// Сколько чего найдено.
 #[derive(Clone, Default, Debug)]
 pub struct Counts {
 	pub scenes: usize,
@@ -1591,27 +1776,56 @@ impl Counts {
 	}
 }
 
+/// Item of the game folder: a .p3a archive or the multilanguage folder.
+///
+/// Пункт папки игры: архив .p3a или папка multilanguage.
 #[derive(Clone, Debug)]
 pub struct ScanItem {
+	/// key for Options::include
+	///
+	/// ключ для Options::include
 	pub key: String,
+	/// how to show it: "script_eng.p3a", "mods\\RU_MOD.p3a", "multilanguage\\"
+	///
+	/// как показывать: «script_eng.p3a», «mods\\RU_MOD.p3a», «multilanguage\\»
 	pub name: String,
 	pub size: u64,
+	/// approximate size after decompiling (as in the disk space warning: a texture in PNG is three times larger than .dds)
+	///
+	/// примерный размер после разборки (как в предупреждении о месте: текстура в PNG — втрое больше .dds)
 	pub unpacked: u64,
 	pub counts: Counts,
 	pub in_mods: bool,
+	/// for multilanguage: the .yaml file names
+	///
+	/// для multilanguage: имена файлов .yaml
 	pub files: Vec<String>,
+	/// the archive could not be opened
+	///
+	/// архив не открылся
 	pub error: Option<String>,
 }
 
+/// Parts of archives listed as separate items in "What to decompile" (key "misc.p3a#bgm"):
+/// (archive, part, path prefixes inside the archive). The rest of the archive is the "misc.p3a" item.
+///
+/// Части архивов, которые в «Что разбирать» — отдельными пунктами (ключ «misc.p3a#bgm»):
+/// (архив, часть, начала путей внутри архива). Остальное архива — в пункте «misc.p3a».
 pub const SUB_ITEMS: &[(&str, &str, &[&str])] = &[
 	("misc.p3a", "bgm", &["bgm/"]),
 	("misc.p3a", "icons", &["system/", "system_en/", "system_eng/", "system_pc/"]),
 ];
 
+/// Part of an archive a file belongs to (None: the archive's main item).
+///
+/// Часть архива, в которую входит файл (None — основной пункт архива).
 pub fn sub_part(archive: &str, entry: &str) -> Option<&'static str> {
 	SUB_ITEMS.iter().find(|(a, _, pre)| *a == archive && pre.iter().any(|p| entry.starts_with(p))).map(|(_, s, _)| *s)
 }
 
+/// Whether an archive file (lowercase paths) belongs to the chosen items.
+///
+/// Входит ли файл архива (пути в нижнем регистре) в выбранные пункты.
 pub fn included(inc: &[String], archive: &str, entry: &str) -> bool {
 	match sub_part(archive, entry) {
 		Some(s) => inc.iter().any(|i| *i == format!("{archive}#{s}")),
@@ -1619,6 +1833,9 @@ pub fn included(inc: &[String], archive: &str, entry: &str) -> bool {
 	}
 }
 
+/// An archive and its separate parts (SUB_ITEMS) as items of "What to decompile".
+///
+/// Архив и его отдельные части (SUB_ITEMS) — пунктами «Что разбирать».
 fn scan_parts(p: &Path, key: String, name: String) -> Vec<ScanItem> {
 	let mut main = scan_p3a(p, key.clone(), name.clone(), false);
 	if !SUB_ITEMS.iter().any(|(a, _, _)| *a == key) || main.error.is_some() {
@@ -1673,6 +1890,9 @@ fn scan_p3a(p: &Path, key: String, name: String, in_mods: bool) -> ScanItem {
 	ScanItem { key, name, size, unpacked, counts, in_mods, files: Vec::new(), error }
 }
 
+/// What is in the game folder: archives in the root, archives in mods, the multilanguage folder.
+///
+/// Что есть в папке игры: архивы в корне, архивы в mods, папка multilanguage.
 pub fn scan_game(dir: &Path) -> Vec<ScanItem> {
 	let mut out = Vec::new();
 	let Ok(rd) = std::fs::read_dir(dir) else { return out };
@@ -1714,19 +1934,40 @@ pub fn scan_game(dir: &Path) -> Vec<ScanItem> {
 	out
 }
 
+/// Project folder for the "What to build" window.
+///
+/// Папка проекта для окна «Что собрать».
 #[derive(Clone, Debug)]
 pub struct ProjItem {
+	/// path prefix for Options::build_only (lowercase, "/" at the end)
+	///
+	/// начало пути для Options::build_only (нижний регистр, «/» на конце)
 	pub key: String,
+	/// how to show it: "mods\\RU_MOD\\script_eng\\"
+	///
+	/// как показывать: «mods\\RU_MOD\\script_eng\\»
 	pub name: String,
+	/// first folder inside the archive (script_eng, table_eng, asset_eng…) or the folder itself (multilanguage)
+	///
+	/// первая папка внутри архива (script_eng, table_eng, asset_eng…) или сама папка (multilanguage)
 	pub kind: String,
 	pub in_mods: bool,
 	pub counts: Counts,
 	pub changed: usize,
+	/// game archive the folder belongs to, and its size: rebuilding rewrites it whole
+	///
+	/// архив игры, в который входит папка, и его размер — пересборка переписывает его целиком
 	pub archive: String,
 	pub archive_size: u64,
+	/// building as one mod: approximate size of the whole mod (the mod's source files in _original)
+	///
+	/// сборка одним модом: примерный размер всего мода (исходные файлы мода в _original)
 	pub mod_size: u64,
 }
 
+/// What is in the project folder and how many files changed since decompiling (for a project by section, all its folders).
+///
+/// Что есть в папке проекта и сколько файлов изменено после декомпиляции (проект по разделам — все его папки).
 pub fn scan_project(proj: &Path) -> Vec<ProjItem> {
 	if !uses_sections(proj) {
 		return scan_project_one(proj);
@@ -1809,6 +2050,9 @@ fn scan_project_one(proj: &Path) -> Vec<ProjItem> {
 	map.into_values().collect()
 }
 
+/// Passes the log on (to the window or the console) and keeps the lines, to save them to a file on errors.
+///
+/// Передаёт журнал дальше (в окно или консоль) и запоминает строки — чтобы при ошибках сохранить его в файл.
 struct Recorder<'a> {
 	inner: &'a dyn Sink,
 	lines: std::sync::Mutex<Vec<String>>,
@@ -1845,22 +2089,36 @@ fn with_run_log(action: &str, sink: &dyn Sink, run: impl FnOnce(&dyn Sink) -> Su
 	s
 }
 
+/// After decompiling, removes empty section folders: the By section step creates all of them in advance (that is how
+/// decompiling knows to sort by section), while the files go into one or two. Folders with files are left alone.
+///
+/// После разборки — убрать пустые папки разделов: шаг «По разделам» создаёт их все заранее (по ним разборка
+/// понимает, что раскладывать по разделам), а файлы ложатся в одну-две. С файлами — не трогаются.
 fn drop_empty_sections(proj: &Path) {
 	for s in SECTIONS {
 		let _ = std::fs::remove_dir(proj.join(s));
 	}
 }
 
+/// Decompile, with a run log.
+///
+/// Декомпиляция (с журналом запуска).
 pub fn decompile(o: &Options, sink: &dyn Sink) -> Summary {
 	let r = with_run_log(tr("разборка", "decompile"), sink, |s| decompile_run(o, s));
 	drop_empty_sections(&o.proj_dir);
 	r
 }
 
+/// Build, with a run log.
+///
+/// Сборка (с журналом запуска).
 pub fn compile(o: &Options, sink: &dyn Sink) -> Summary {
 	with_run_log(tr("сборка", "build"), sink, |s| compile_run(o, s))
 }
 
+/// Extracts files from the archives as they are, with a run log.
+///
+/// Извлечение файлов из архивов как есть (с журналом запуска).
 pub fn extract(o: &Options, sink: &dyn Sink) -> Summary {
 	let r = with_run_log(tr("извлечение", "extract"), sink, |s| extract_run(o, s));
 	drop_empty_sections(&o.proj_dir);
@@ -1870,6 +2128,9 @@ pub fn extract(o: &Options, sink: &dyn Sink) -> Summary {
 mod tests {
 	use super::*;
 
+	/// After decompiling by section, only section folders with files remain.
+	///
+	/// После разборки по разделам остаются только папки разделов с файлами.
 	#[test]
 	fn empty_sections_removed() {
 		let proj = std::env::temp_dir().join(format!("empty_sections_{}", std::process::id()));

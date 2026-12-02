@@ -1,4 +1,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+//! CalvardCompare: English and Russian text of Trails through Daybreak, Daybreak II and Trails beyond the Horizon
+//! side by side, with search. Without parameters it opens the window; with parameters it searches in the console.
+//!
+//! CalvardCompare — английский и русский текст Trails through Daybreak, Daybreak II и Trails beyond the Horizon рядом, с поиском.
+//! Без параметров — окно; с параметрами — поиск в консоли (и отладка: CHECKS, FILESTATS, DUMPPAIRS, KC_CACHE).
+
 #[allow(unused_imports)]
 use calvard_tool::{leprintln, lformat, lprintln};
 #[allow(unused_imports)]

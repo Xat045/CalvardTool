@@ -1,3 +1,35 @@
+//! Scripts .dat (Kai engine) through Ingert, and their JSON form.
+//!
+//! JSON:
+//! {
+//!   "kiseki": "kai-scena",
+//!   "script": [
+//!     "fn TK_npc() {",                                   // a plain script line
+//!     { "code": "1570@system[5,6](11062, 1569@\"<#E_0#M_0#B_0>\", $1);",
+//!       "text": ["Welcome!\nThe entry fee is 500 mira!"],
+//!       "ln": ["1570,,"] },                              // service: line numbers
+//!     "}"
+//!   ]
+//! }
+//! In "text": \n is a new line in the window (argument 10), {N} a numeric service code,
+//! {lf} a line feed inside the string, {{ the "{" character.
+//!
+//! Скрипты .dat (Kai / Trails beyond the Horizon) через Ingert и их JSON-представление.
+//!
+//! JSON:
+//! {
+//! "kiseki": "kai-scena",
+//! "script": [
+//! "fn TK_npc() {",                                   // обычная строка скрипта
+//! { "code": "1570@system[5,6](11062, 1569@\"<#E_0#M_0#B_0>\", $1);",
+//! "text": ["Добро пожаловать!\nВход стоит 500 миры!"],
+//! "ln": ["1570,,"] },                              // служебное: номера строк
+//! "}"
+//! ]
+//! }
+//! В "text": \n — новая строка в окне (аргумент 10), {N} — служебный код-число,
+//! {lf} — перевод строки внутри строки, {{ — символ «{».
+
 #[allow(unused_imports)]
 use crate::{leprintln, lformat, lprintln};
 #[allow(unused_imports)]
@@ -160,6 +192,9 @@ fn escape(s: &str) -> String {
 	out
 }
 
+/// The string consists only of <...> tags.
+///
+/// Строка состоит только из тегов вида <...>
 fn tag_only(s: &str) -> bool {
 	let mut rest = s;
 	loop {
@@ -172,6 +207,9 @@ fn tag_only(s: &str) -> bool {
 	}
 }
 
+/// Looks like an identifier or file name, not text.
+///
+/// Похоже на идентификатор/имя файла, а не на текст.
 fn identifier_like(s: &str) -> bool {
 	!s.contains(' ')
 		&& s.is_ascii()
@@ -226,6 +264,11 @@ const SINGLE_FUNCS: &[&str] = &[
 /// an enemy craft in an AI script: btl_ai_skill(..., "BEC", ..., "AniBtlCraft01", "Craft name", "Description").
 const TAIL_FUNCS: &[(&str, usize)] = &[("btl_ai_skill", 2)];
 
+/// A string assigned to a variable (`var20 = "What is…?";`) is text rather than a bone, animation or file name
+/// if it has a space or non-ASCII letters; single words only for "Purchased", "Zoe", "6th", "jyu-jyu".
+///
+/// Строка, присвоенная переменной (`var20 = "What is…?";`), — текст, а не имя кости, анимации или файла:
+/// с пробелом или не-ASCII буквами; одно слово — только «Purchased», «Zoe», «6th», «jyu-jyu».
 fn assigned_text(s: &str) -> bool {
 	if !has_letters(s) || tag_only(s) || s.starts_with('#') {
 		return false;
@@ -240,6 +283,9 @@ fn assigned_text(s: &str) -> bool {
 	word || ord || sound
 }
 
+/// `[N@]var varK = [N@]"text";`: the token range of the line (without ";") if it assigns text.
+///
+/// `[N@]var varK = [N@]"текст";` — диапазон токенов строки (без «;»), если это присваивание текста.
 fn assign_run(line: &str, toks: &[Tok]) -> Option<Run> {
 	let txt = |t: &Tok| &line[t.a..t.b];
 	let mut i = 0;
@@ -276,6 +322,9 @@ struct Run {
 	prefixes: Vec<Option<String>>,
 }
 
+/// Finds the text fragments in a script line.
+///
+/// Найти текстовые фрагменты в строке скрипта.
 fn find_runs(line: &str) -> Vec<Run> {
 	let toks = lex(line);
 	if let Some(r) = assign_run(line, &toks) {
@@ -469,6 +518,11 @@ fn ln_decode(s: &str) -> Vec<Option<String>> {
 	s.split(',').map(|x| if x.is_empty() { None } else { Some(x.to_string()) }).collect()
 }
 
+/// A script line that a new decompile would move into "text": (code with $1…, texts).
+/// For Compare: files decompiled earlier keep such lines (`var20 = "…";`) right in the code.
+///
+/// Строка скрипта, которую новая разборка вынесла бы в "text": (code с $1…, тексты).
+/// Для Сверки: файлы, разобранные раньше, держат такие строки (`var20 = "…";`) прямо в коде.
 pub fn line_texts(line: &str) -> Option<(String, Vec<String>)> {
 	let line = line.trim_start_matches('\t');
 	if line.contains('$') {
@@ -491,6 +545,9 @@ pub fn line_texts(line: &str) -> Option<(String, Vec<String>)> {
 	Some((code, texts))
 }
 
+/// Returns the JSON and the number of script lines with text (objects in "script").
+///
+/// Возвращает JSON и число строк скрипта с текстом (объектов в "script").
 fn ing_to_json(ing: &str) -> (String, usize) {
 	let mut script = Vec::new();
 	let mut n_obj = 0;
@@ -580,6 +637,9 @@ fn json_to_ing(src: &str) -> Result<String, String> {
 	Ok(out)
 }
 
+/// .dat -> JSON, with a check that the JSON builds back into the same script.
+///
+/// .dat -> JSON, с проверкой: JSON собирается в тот же скрипт.
 pub fn decompile(data: &[u8]) -> Result<(String, usize), String> {
 	let ing = to_ing(data)?;
 	let (json, n) = ing_to_json(&ing);

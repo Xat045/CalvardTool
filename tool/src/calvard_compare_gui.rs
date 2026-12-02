@@ -1,4 +1,8 @@
 #![allow(dead_code)]
+//! Window of CalvardCompare: the Compare and Checks tabs.
+//!
+//! Окно Сверки Калварда (CalvardCompare): вкладки «Сверка» и «Проверки».
+
 #[allow(unused_imports)]
 use calvard_tool::{leprintln, lformat, lprintln};
 #[allow(unused_imports)]
@@ -17,6 +21,9 @@ use std::collections::{HashMap, HashSet};
 
 const TITLE_MAIN: &str = concat!("Translation compare (CalvardCompare) ", env!("VER_CALVARDCOMPARE"), env!("VER_SUFFIX"), " — Trails through Daybreak / Daybreak II / Trails beyond the Horizon");
 
+/// File with the "Not an error" list.
+///
+/// Список «Не ошибка».
 fn ign_file() -> PathBuf {
 	let new = cache_dir().join("CalvardCompare_hidden.txt");
 	for old in [cache_dir().join("KaiCompare_hidden.txt"), exe_dir().join("KaiCompare_hidden.txt"), exe_dir().join("CalvardCompare_hidden.txt")] {
@@ -30,12 +37,18 @@ fn ign_file() -> PathBuf {
 	new
 }
 
+/// Cache folder next to the program (it also holds the "Not an error" list, which Shift+Load does not delete).
+///
+/// Папка кэша рядом с программой (там же список «Не ошибка» — Shift+«Загрузить» его не удаляет).
 fn cache_dir() -> PathBuf {
 	exe_dir().join("CalvardCompare_cache")
 }
 
 const LIMIT: usize = 5000;
 
+/// Reads a dictionary file: .dat (encrypted dictionary sheets), .json or .txt.
+///
+/// Словарь из файла: .dat (зашифрованные вкладки справочника .xlsx), .json или .txt.
 pub fn read_dict(path: &std::path::Path) -> Result<Vec<compare::DictEntry>, String> {
 	if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dat")) {
 		return compare::load_dict(path);
@@ -55,21 +68,54 @@ struct Loading {
 	result: Mutex<Option<(Data, checks::Report)>>,
 }
 
+/// clamp that does not panic when the window is so small that min > max (a minimized window and so on).
+///
+/// clamp, который не падает, если окно сжато так, что min > max (свёрнутое окно и т. п.).
 fn clamp_safe(v: f32, min: f32, max: f32) -> f32 {
 	v.min(max).max(min)
 }
 
+/// Portraits in data.dat: an atlas "<game>/portraits.png" (CELL×CELL cells, CELL_COLS per row), "…/portraits.tsv"
+/// (character ID, cell) and "…/active_voice.tsv" (t_active_voice record, speaker ID).
+/// Size of a portrait in a table row.
+///
+/// Портреты в «data.dat»: атлас «Daybreak-1/portraits.png» (клетки CELL×CELL, по CELL_COLS в ряд), «…/portraits.tsv»
+/// (ID персонажа, клетка) и «…/active_voice.tsv» (запись t_active_voice, ID говорящего).
+/// Сторона портрета в строке таблицы.
 const FACE: f32 = 64.0;
 const CELL: u32 = 96;
 const CELL_COLS: u32 = 16;
 
 
+/// Portrait tables of the game (read once).
+///
+/// Калвард: таблицы портретов игры (читаются один раз).
 struct CalTables {
+	/// character ID -> atlas cell
+	///
+	/// ID персонажа -> клетка атласа
 	cells: HashMap<u32, u32>,
+	/// t_active_voice record -> speaker ID
+	///
+	/// запись t_active_voice -> ID говорящего
 	voice: HashMap<u32, u32>,
+	/// ID from character_models -> (model, name)
+	///
+	/// ID из character_models -> (модель, имя)
 	names: HashMap<u32, (String, String)>,
+	/// model -> ID (only models that have their own ID in character_models)
+	///
+	/// модель -> ID (только модели, у которых в character_models есть свой ID)
 	model_id: HashMap<String, u32>,
+	/// model -> (atlas cell if there is a portrait; name)
+	///
+	/// модель -> (клетка атласа, если портрет есть; имя)
 	models: HashMap<String, (Option<u32>, String)>,
+	/// NPC talk function -> NPC ID (talk.tsv from the t_npc tables): "c0000|tk_harry"; "|tk_harry" if a function with
+	/// this name belongs to one NPC on all maps
+	///
+	/// функция разговора NPC -> ID NPC (talk.tsv из таблиц t_npc): «c0000|tk_harry»; «|tk_harry» — если функция
+	/// с таким именем во всех картах у одного NPC
 	talk: HashMap<String, u32>,
 }
 
@@ -115,6 +161,11 @@ fn cal_tables(dir: &'static str) -> &'static CalTables {
 	})
 }
 
+/// Speaker model set by the scene: for a character from character_models only one set in the same function
+/// (a costume for one event); for an actor the scene creates by itself, also earlier in the file.
+///
+/// Модель говорящего, которую задала сцена: у персонажа из character_models — только заданная в этой же функции
+/// (костюм на одно событие), у актёра, которого сцена создаёт сама, — и раньше в файле.
 fn row_skin<'a>(t: &CalTables, pair: &'a compare::Pair) -> Option<&'a str> {
 	let known = pair.who.is_some_and(|id| t.names.contains_key(&id));
 	match pair.skin.strip_prefix('~') {
@@ -124,11 +175,17 @@ fn row_skin<'a>(t: &CalTables, pair: &'a compare::Pair) -> Option<&'a str> {
 	}
 }
 
+/// Layout of a table row (recomputed when the column widths, the search or the theme change).
+///
+/// Разметка строки таблицы (пересчитывается при смене ширины колонок, поиска, темы).
 struct RowLayout {
 	h: f32,
 	en: Arc<egui::Galley>,
 	ru: Arc<egui::Galley>,
 	ok: u8,
+	/// icons in the Russian text: (character position in ru, how many character places, code)
+	///
+	/// значки в русском тексте: (позиция символа в ru, сколько символов-мест, код)
 	ru_icons: Vec<(usize, usize, u32)>,
 	en_icons: Vec<(usize, usize, u32)>,
 }
@@ -146,6 +203,9 @@ fn plural(n: usize, one: &str, few: &str, many: &str) -> String {
 	format!("{} {w}", group(n))
 }
 
+/// 116753 -> "116 753"
+///
+/// 116753 -> «116 753»
 fn group(n: usize) -> String {
 	let s = n.to_string();
 	let mut out = String::new();
@@ -175,6 +235,9 @@ pub struct App {
 	search: String,
 	query: String,
 	whole: bool,
+	/// match case in the search
+	///
+	/// учитывать регистр букв в поиске
 	case: bool,
 	mark_ok: bool,
 	file_sel: usize,
@@ -188,6 +251,9 @@ pub struct App {
 
 	layouts: Vec<Option<RowLayout>>,
 	layout_key: (u32, u32, bool, u32),
+	/// text scale of the Compare table (Ctrl+wheel, Ctrl+plus/minus, Ctrl+0), 0.7–2.0
+	///
+	/// масштаб текста таблицы «Сверки» (Ctrl+колёсико, Ctrl+плюс/минус, Ctrl+0), 0.7–2.0
 	zoom: f32,
 	layout_next: usize,
 	terms: (Vec<String>, Vec<String>, Vec<String>),
@@ -197,47 +263,127 @@ pub struct App {
 	selected: Option<usize>,
 	click_col: usize,
 	inline: Option<Inline>,
+	/// portraits: already loaded pictures ((game, cell) → texture)
+	///
+	/// портреты: уже загруженные картинки ((игра, клетка) → текстура)
 	face_tex: HashMap<(&'static str, u32), Option<egui::TextureHandle>>,
+	/// portrait atlas of each game (decoded once)
+	///
+	/// Калвард: атлас портретов каждой игры (раскодирован один раз)
 	atlas: HashMap<&'static str, Option<image::RgbaImage>>,
+	/// the Characters window
+	///
+	/// окно «Персонажи»
 	chars: Chars,
+	/// speaker portraits in the File column (a checkbox in the Icons window)
+	///
+	/// портреты говорящих в столбце «Файл» (галочка в окне «Значки»)
 	show_faces: bool,
+	/// Checks: the expanded group of identical errors (section, "what is wrong")
+	///
+	/// «Проверки»: раскрытая группа одинаковых ошибок (раздел, «что не так»)
 	open_group: Option<(usize, String)>,
+	/// where you were, saved on exit and restored on the next start: the top visible row of the Compare table, the scroll
+	/// of the Checks list, the row (selected?, file, number) after loading
+	///
+	/// где вы были — сохраняется при выходе, восстанавливается при следующем запуске:
+	/// верхняя видимая строка таблицы «Сверки», прокрутка списка «Проверок», строка (выделенная?, файл, номер) после загрузки
 	top_row: usize,
+	/// how far the top visible row is already scrolled (points)
+	///
+	/// насколько верхняя видимая строка уже прокручена (точек)
 	top_off: f32,
+	/// after a change of column widths or scale: this row stays on top while the rows above it are laid out again
+	///
+	/// после смены ширины столбцов или масштаба: эта строка держится сверху, пока строки над ней размечаются заново
 	anchor: Option<(usize, f32)>,
 	checks_off: f32,
 	restore_row: Option<(bool, String, String)>,
+	/// first load after start: open this file
+	///
+	/// первая загрузка после запуска: открыть этот файл
 	restore_file: Option<String>,
+	/// Search was clicked during loading; the search runs when the files are loaded
+	///
+	/// «Найти» нажали во время загрузки — поиск выполнится, когда файлы загрузятся
 	search_pending: bool,
 	menu: Option<(usize, Pos2)>,
+	/// right-click menu of a Checks finding: (pair, where)
+	///
+	/// меню находки «Проверок» по правому щелчку: (пара, где)
 	check_menu: Option<(usize, Pos2)>,
 	flash: Option<(String, Instant)>,
 	dialog: Dialog<()>,
+	/// load only the folder that was found (the other one is set but missing): the Yes answer to the question
+	///
+	/// загрузить только найденную папку (вторая указана, но её нет) — ответ «Да» в вопросе
 	one_side: bool,
+	/// the column's folder has both Japanese and English text: JP | EN buttons in the column header
+	///
+	/// в папке колонки и японский, и английский текст — в заголовке колонки кнопки JP | EN
 	col_mixed: [bool; 2],
+	/// language of the loaded column text (by its characters), for the header; empty if not loaded yet
+	///
+	/// язык загруженного текста колонки (по символам), для заголовка; пусто — ещё не загружено
 	col_lang: [&'static str; 2],
 	scroll_top: bool,
 	fullscreen: bool,
+	/// 0 Compare, 1 Checks
+	///
+	/// 0 — сверка, 1 — проверки
 	page: usize,
 	report: Option<checks::Report>,
 	cat: usize,
+	/// which file types to show: json, xlsx, yaml
+	///
+	/// какие типы файлов показывать: json, xlsx, yaml
 	kinds: [bool; 3],
 	hidden_open: bool,
+	/// middle-button scrolling as in a browser: the point where it was pressed
+	///
+	/// прокрутка колёсиком, как в браузере: точка, где нажали
 	auto_anchor: Option<Pos2>,
+	/// when the middle button was pressed (so "hold, move, release" stops too)
+	///
+	/// когда нажали колёсико (чтобы «зажал — повёл — отпустил» тоже останавливало)
 	auto_since: Option<Instant>,
+	/// scroll thumbs: the new position after dragging
+	///
+	/// ползунки: новое положение после перетаскивания
 	bar_set: std::collections::HashMap<&'static str, f32>,
 	ignored: HashSet<String>,
 	scroll_to: Option<usize>,
+	/// Checks rows without hidden ones, computed once after a check or a change of the hidden list
+	///
+	/// строки «Проверок» без скрытых — считаются один раз после проверки или изменения «Скрытых»
 	rows_cache: Option<std::rc::Rc<Vec<Row>>>,
+	/// all Checks rows including hidden ones, for the Hidden window
+	///
+	/// все строки «Проверок» вместе со скрытыми — для окна «Скрытые»
 	rows_all_cache: Option<std::rc::Rc<Vec<Row>>>,
+	/// files from different games: show anyway ("Show anyway" was clicked; reset on a new load)
+	///
+	/// файлы из разных игр — показать всё равно (нажато «Всё равно показать»; сбрасывается при новой загрузке)
 	game_ok: bool,
+	/// dropping a folder: left of this point it goes to the original, right of it to the translation
+	///
+	/// перетаскивание папки: левее этой точки — «Английские файлы», правее — «Русские»
 	drop_split: f32,
+	/// <I…> icons in the Russian text
+	///
+	/// значки <I…> в русском тексте
 	btn: crate::calvard_buttons::Buttons,
 
+	/// icon from another field of the same record
+	///
+	/// Калвард: значок из соседнего поля записи (награды Märchen Garten)
 	ui_extra: std::collections::HashMap<usize, u32>,
 	btn_open: bool,
 	btn_sel: Option<u32>,
 	btn_codes: Option<std::collections::BTreeMap<u32, (usize, String)>>,
+	/// codes {17}{ID} / {21}{ID}: (kind, ID) -> row with the item or craft name
+	///
+	/// коды {17}{ID} / {21}{ID}: (вид, ID) -> строка с названием предмета или ремесла
 	code_names: std::collections::HashMap<(u8, u32), usize>,
 }
 
@@ -358,6 +504,9 @@ impl App {
 		app
 	}
 
+	/// Folder of the English files.
+	///
+	/// Папка английских файлов.
 	pub fn en_path(&self) -> PathBuf {
 		self.en_dir()
 	}
@@ -365,6 +514,9 @@ impl App {
 	fn en_dir(&self) -> PathBuf {
 		PathBuf::from(self.en.trim())
 	}
+	/// Loading is possible: both folders exist, or one exists and the other field is empty (that column stays empty).
+	///
+	/// Можно загружать: обе папки есть, или есть одна, а поле второй пустое (второй столбец будет пустым).
 	fn can_load(&self) -> bool {
 		let (en, ru) = (self.en_dir().is_dir(), self.ru_dir().is_dir());
 		(en && ru) || (en && self.ru.trim().is_empty()) || (ru && self.en.trim().is_empty())
@@ -407,6 +559,9 @@ impl App {
 		st.save();
 	}
 
+	/// Forgets the text language chosen for a column (the folder was set again).
+	///
+	/// Забыть, какой язык текста выбран для колонки (папку указали заново).
 	fn reset_lang(&mut self, right: bool) {
 		self.settings.set(lang_key(right), "");
 	}
@@ -574,6 +729,11 @@ impl App {
 		self.apply_restore_row();
 	}
 
+	/// Returns to the remembered line (file and ID) if it is among the shown ones; otherwise the remembered line waits
+	/// for the next list (a character's lines are built after loading).
+	///
+	/// Вернуться к запомненной строке (файл и ID), если она есть среди показанных; иначе запомненное ждёт
+	/// следующего списка (реплики персонажа строятся уже после загрузки).
 	fn apply_restore_row(&mut self) {
 		let (Some((sel, f, id)), Some(d)) = (self.restore_row.as_ref(), self.data.as_ref()) else { return };
 		if let Some(i) = self.rows.iter().position(|&k| d.pairs[k].file == *f && d.pairs[k].id == *id) {
@@ -735,6 +895,9 @@ impl App {
 		side.as_ref().map(|s| compare::clean(&s.text, true))
 	}
 
+	/// Only the file name, without the folder: "c0000.json".
+	///
+	/// Только имя файла, без папки: «c0000.json».
 	fn row_file(&self, i: usize) -> Option<String> {
 		let d = self.data.as_ref()?;
 		let p = &d.pairs[*self.rows.get(i)?];
@@ -935,6 +1098,9 @@ impl App {
 		RowLayout { h, en, ru, ok, ru_icons, en_icons }
 	}
 
+	/// Portrait folder of the current game in data.dat (the portrait atlas).
+	///
+	/// Папка портретов текущей игры в data.dat (атлас портретов).
 	fn face_pack() -> &'static str {
 		use calvard_tool::calvard::game::{self, Game};
 		match game::current() {
@@ -944,6 +1110,9 @@ impl App {
 		}
 	}
 
+	/// Atlas cell of a row's portrait, by the speaker ID (scene lines and t_active_voice rows).
+	///
+	/// Клетка атласа портрета строки — по ID говорящего (реплики сцен и строки t_active_voice).
 	fn row_face(&self, i: usize) -> Option<u32> {
 		if !self.show_faces {
 			return None;
@@ -958,6 +1127,11 @@ impl App {
 		t.cells.get(&Self::row_who(pair)?).copied()
 	}
 
+	/// Speaker ID of a row: for scene lines from system[5,6](ID, …), for t_active_voice rows from the table record.
+	/// For an actor the scene creates by itself (chr_create(40301, "chr0500")), the model's ID from character_models if there is one.
+	///
+	/// Калвард: ID говорящего строки — у реплик сцен из system[5,6](ID, …), у строк t_active_voice — из записи таблицы.
+	/// Актёр, которого сцена создаёт сама (chr_create(40301, "chr0500")), — ID модели из character_models, если он есть.
 	fn row_who(pair: &compare::Pair) -> Option<u32> {
 
 		if let Some(id) = pair.who {
@@ -984,12 +1158,18 @@ impl App {
 		cal_tables(Self::face_pack()).voice.get(&n).copied()
 	}
 
+	/// Whether the line is voiced (t_active_voice rows).
+	///
+	/// Озвучена ли реплика — строки t_active_voice.
 	fn row_voice(&self, i: usize) -> Option<String> {
 		let d = self.data.as_ref()?;
 		let pair = &d.pairs[*self.rows.get(i)?];
 		(pair.file.ends_with("t_active_voice.xlsx") && (pair.id.ends_with(".voice_subtitle") || pair.id.ends_with(".dialogue"))).then(|| tr("голос", "voice").to_string())
 	}
 
+	/// Portrait by face code (loaded on first display). None if the package has no such face.
+	///
+	/// Портрет по коду лица (загружается при первом показе). None — такого лица в пакете нет.
 	fn face(&mut self, ctx: &egui::Context, code: u32) -> Option<egui::TextureHandle> {
 		let game = Self::face_pack();
 		if let Some(t) = self.face_tex.get(&(game, code)) {
@@ -1016,6 +1196,11 @@ impl App {
 		}
 	}
 
+	/// Dropping folders on the window: one goes into the field under the cursor (left half: original, right half:
+	/// translation); two go left and right. Ignored while loading.
+	///
+	/// Перетаскивание папок в окно: одна — в поле под курсором (левая половина — английские, правая — русские),
+	/// две — первая английская, вторая русская. Во время загрузки не принимается.
 	fn drag_and_drop(&mut self, ctx: &egui::Context) {
 		let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
 		let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).filter(|p| p.is_dir()).collect());
@@ -1057,12 +1242,20 @@ impl App {
 		self.save_settings();
 	}
 
+	/// Opens the row's file (original or translation) at its line: in Notepad++ or VS Code if installed, otherwise
+	/// in the default program. The file is only opened, never changed.
+	///
+	/// Открыть файл строки (английский или русский) на её номере строки: Notepad++ или VS Code, если есть; иначе
+	/// программой по умолчанию. Сверка файл только открывает.
 	fn open_file(&mut self, row: usize, ru: bool) {
 		if let Some(&i) = self.rows.get(row) {
 			self.open_pair_file(i, ru);
 		}
 	}
 
+	/// The same by pair index (the finding menu on the Checks tab).
+	///
+	/// То же по номеру пары (меню находки в «Проверках»).
 	fn open_pair_file(&mut self, i: usize, ru: bool) {
 		let Some(d) = self.data.as_ref() else { return };
 		let Some(pair) = d.pairs.get(i) else { return };
@@ -1211,6 +1404,9 @@ impl App {
 		}
 	}
 
+	/// Top bar: program icon and name, version, games; on the right the theme, hints and About.
+	///
+	/// Верхняя полоса: значок и имя программы, версия, игры; справа «Тема», «Подсказки», «О программе».
 	fn top_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, full: Rect) -> f32 {
 		let p = self.pal;
 		let h = 52.0;
@@ -1384,6 +1580,11 @@ impl App {
 		let _ = (ctx, x);
 	}
 
+	/// Middle-button scrolling as in a browser: a middle click in `body` sets the anchor, then the list moves at a speed
+	/// that depends on the distance to the cursor; a click, Esc or another middle click stops it. Returns the speed per frame.
+	///
+	/// Прокрутка нажатым колёсиком, как в браузере: щелчок колёсиком в `body` — точка отсчёта, дальше список
+	/// едет со скоростью по расстоянию до курсора; щелчок, Esc или ещё раз колёсико — стоп. Скорость за кадр.
 	fn auto_scroll(&mut self, ctx: &egui::Context, body: Rect) -> f32 {
 		let (mid, pos, any_other) = ctx.input(|i| {
 			(
@@ -1424,6 +1625,9 @@ impl App {
 		}
 	}
 
+	/// Middle-button scrolling marks, shared by all programs (gui_common::autoscroll_marks).
+	///
+	/// Значки прокрутки колёсиком — общие для всех программ (gui_common::autoscroll_marks).
 	fn auto_cursor(&self, ctx: &egui::Context, _v: f32) {
 		if let Some(a) = self.auto_anchor {
 			autoscroll_marks(ctx, a, 10.0);
@@ -1790,6 +1994,11 @@ impl App {
 		}
 	}
 
+	/// Popup menu: None means open with nothing chosen; Some(Some(n)) an item was chosen; Some(None) close
+	/// (Esc, a click outside, scrolling). An item with None is a separator.
+	///
+	/// Всплывающее меню: None — открыто, ничего не выбрано; Some(Some(n)) — выбран пункт; Some(None) — закрыть
+	/// (Esc, щелчок мимо, прокрутка). Пункт с None — разделитель.
 	fn menu_popup(p: &Pal, ctx: &egui::Context, id: &str, pos: Pos2, items: &[(&str, Option<u8>)]) -> Option<Option<u8>> {
 		if ctx.input(|i| i.smooth_scroll_delta.y != 0.0 || i.raw_scroll_delta.y != 0.0) {
 			return Some(None);
@@ -1856,6 +2065,9 @@ impl App {
 		self.save_settings();
 	}
 
+	/// Draws the whole window.
+	///
+	/// Всё окно Сверки.
 	pub fn show(&mut self, ctx: &egui::Context) {
 		self.poll_load();
 		let p = self.pal;
@@ -1984,6 +2196,9 @@ impl App {
 	}
 }
 
+/// Text language of a column by its characters (kana: Japanese, Cyrillic: Russian, Latin: English); empty if there is no text.
+///
+/// Язык текста колонки по символам (кана — японский, кириллица — русский, латиница — английский); пусто — текста нет.
 fn side_lang(d: &compare::Data, right: bool) -> &'static str {
 	let (mut jp, mut ru, mut en) = (0usize, 0usize, 0usize);
 	for pair in d.pairs.iter().take(4000) {
@@ -2008,10 +2223,16 @@ fn side_lang(d: &compare::Data, right: bool) -> &'static str {
 	}
 }
 
+/// Settings key: which text language is chosen for a column's folder ("path|jp" or "path|en").
+///
+/// Ключ настроек: какой язык текста выбран для папки колонки («путь|jp» или «путь|en»).
 fn lang_key(right: bool) -> &'static str {
 	if right { "textlang_r" } else { "textlang_l" }
 }
 
+/// Path field with a separate Browse button on the right. Returns (the text changed, the button was clicked).
+///
+/// Поле пути и отдельная кнопка «Обзор» справа. Возвращает (изменился текст, нажата кнопка).
 fn path_and_browse(ui: &mut egui::Ui, p: &Pal, id: &str, value: &mut String, rect: Rect, enabled: bool) -> (bool, bool) {
 	let bw = small_button_width(ui, tr("Обзор", "Browse"), true);
 	let frect = Rect::from_min_max(rect.min, Pos2::new(rect.max.x - bw - 8.0, rect.max.y));
@@ -2022,6 +2243,9 @@ fn path_and_browse(ui: &mut egui::Ui, p: &Pal, id: &str, value: &mut String, rec
 	(ch, cl)
 }
 
+/// Date of the program file (build date) as dd.mm.yyyy, UTC.
+///
+/// Дата файла программы (дата сборки) — дд.мм.гггг, UTC.
 fn build_date() -> String {
 	let Some(secs) = std::env::current_exe().ok().and_then(|e| std::fs::metadata(e).ok()).and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64) else { return "—".into() };
 	let z = secs.div_euclid(86400) + 719468;
@@ -2036,6 +2260,9 @@ fn build_date() -> String {
 	format!("{d:02}.{m:02}.{y}")
 }
 
+/// File name for the File column, by the pair key.
+///
+/// Имя файла для столбца «Файл» — по ключу.
 fn display_name(p: &compare::Pair) -> String {
 	p.file.rsplit('/').next().unwrap_or(&p.file).to_string()
 }
@@ -2044,6 +2271,9 @@ pub fn app_icon() -> egui::IconData {
 	icon_from(include_bytes!("icons/calvard_compare.png"))
 }
 
+/// Starts the CalvardCompare window.
+///
+/// Сверка Калварда (CalvardCompare).
 pub fn run_main() {
 	let title = TITLE_MAIN.to_string();
 	let opts = eframe::NativeOptions {
@@ -2059,24 +2289,47 @@ pub fn run_main() {
 #[derive(Default)]
 struct Chars {
 	open: bool,
+	/// search by name, ID or model (chr0000_c15)
+	///
+	/// поиск по имени, ID или модели (chr0000_c15)
 	q: String,
 	sel: Option<u32>,
 	list: Vec<CharRow>,
+	/// which data the list was built for (number of rows and the game)
+	///
+	/// для каких данных собран список (число строк и игра)
 	list_for: (usize, &'static str),
+	/// hide characters without a portrait
+	///
+	/// скрыть в списке персонажей без портрета
 	only_faces: bool,
 }
 
 struct CharRow {
+	/// ID of the row (the ID with the most lines among the merged ones)
+	///
+	/// ID строки (Калвард: ID с наибольшим числом реплик среди объединённых)
 	id: u32,
+	/// all IDs of the character: t_name records with the same name, merged into one row;
+	/// each line in the table keeps its own portrait (another outfit, another portrait)
+	///
+	/// все ID персонажа: Калвард — записи t_name с тем же именем (Mirabel 165 и 900), объединённые в одну строку;
+	/// портрет в таблице у каждой реплики остаётся свой (другая одежда — другой портрет)
 	ids: Vec<u32>,
 	lines: usize,
 	model: String,
 	name: String,
+	/// portrait file and atlas cell; None if there is no portrait
+	///
+	/// файл портрета и клетка атласа; None — портрета нет
 	face: Option<(u32, String)>,
 }
 
 
 impl App {
+	/// List of the current game's speakers: ID, number of lines (scenes + t_active_voice), model and name from names.tsv, portrait.
+	///
+	/// Список говорящих текущей игры: ID, число реплик (сцены + t_active_voice), модель и имя из names.tsv, портрет.
 	fn chars_build(&mut self) {
 		let Some(d) = self.data.as_ref() else {
 			self.chars.list.clear();
@@ -2176,10 +2429,16 @@ impl App {
 		self.restore_row = None;
 	}
 
+	/// All IDs of the selected Characters row (a merged character has several).
+	///
+	/// Все ID выбранной строки «Персонажей» (у объединённого персонажа их несколько).
 	fn char_ids(&self, id: u32) -> Vec<u32> {
 		self.chars.list.iter().find(|r| r.id == id).map(|r| r.ids.clone()).unwrap_or_else(|| vec![id])
 	}
 
+	/// Shows all lines of a character (None clears the selection).
+	///
+	/// Показать все реплики персонажа (None — снять выбор).
 	fn chars_select(&mut self, id: Option<u32>) {
 		self.chars.sel = id;
 		if !self.search.trim().is_empty() && self.data.is_some() && self.loading.is_none() {
@@ -2304,6 +2563,9 @@ fn kinds() -> [(&'static str, &'static str); 3] {
 	[("json", tr("диалоги .json", "dialogues .json")), ("xlsx", tr("таблицы .xlsx", "tables .xlsx")), ("yaml", tr("интерфейс .yaml", "interface .yaml"))]
 }
 
+/// File type: 0 is .json, 1 .xlsx, 2 .yaml.
+///
+/// Тип файла: 0 — .json, 1 — .xlsx, 2 — .yaml.
 fn kind_of(path: &str) -> usize {
 	let l = path.to_lowercase();
 	if l.contains(".xlsx") || l.contains(".tbl") || l.contains("._dt") {
@@ -2315,8 +2577,14 @@ fn kind_of(path: &str) -> usize {
 	}
 }
 
+/// Row of the Checks list: one finding or a group of identical untranslated texts.
+///
+/// Строка списка «Проверок»: одна находка или группа одинаковых непереведённых текстов.
 struct Row {
 	cat: usize,
+	/// first pair (for Open in Compare); NO_PAIR if the file could not be read
+	///
+	/// первая пара (для «Открыть в сверке»); NO_PAIR — файл не прочитался
 	pair: usize,
 	count: usize,
 	what: String,
@@ -2356,6 +2624,9 @@ impl App {
 		}
 	}
 
+	/// All rows of the list (without hidden ones): service codes one by one, untranslated text grouped by identical texts.
+	///
+	/// Все строки списка (без скрытых): коды — по одной, непереведённое — группами одинаковых текстов.
 	fn rows_all(&self, r: &checks::Report) -> Vec<Row> {
 		let Some(d) = self.data.as_ref() else { return Vec::new() };
 		let mut out = Vec::new();
@@ -2402,6 +2673,9 @@ impl App {
 		self.rows_all(r).into_iter().filter(|x| !self.ignored.contains(&x.key)).collect()
 	}
 
+	/// Rows of the list without hidden ones, from the cache (recomputing them every frame was slow on large projects).
+	///
+	/// Строки списка без скрытых — из кэша (пересчёт каждый кадр тормозил на больших проектах).
 	fn visible_rows(&mut self) -> std::rc::Rc<Vec<Row>> {
 		if self.rows_cache.is_none() {
 			let v = match &self.report {
@@ -2421,6 +2695,11 @@ impl App {
 		self.rows_all_cache = None;
 	}
 
+	/// Export to Excel: the visible findings (respecting the file type filter), one sheet per section.
+	/// This is the only file the program writes, and only on this button.
+	///
+	/// «Выгрузить в Excel»: видимые находки (с учётом фильтра типов файлов) — по листу на раздел.
+	/// Сверка пишет только этот файл и только по кнопке.
 	fn export_checks(&mut self, rows: &[Row]) {
 		let start = self.en_dir().display().to_string();
 		let Some(path) = save_file(&start, tr("Выгрузить проверки в Excel", "Export checks to Excel"), tr("Проверки.xlsx", "Checks.xlsx"), tr("Книга Excel", "Excel workbook"), &["xlsx"]) else { return };
@@ -2500,6 +2779,9 @@ impl App {
 		}
 	}
 
+	/// All rows of the Checks tab including hidden ones, from the cache.
+	///
+	/// Все строки «Проверок» вместе со скрытыми — из кэша.
 	fn all_rows(&mut self) -> std::rc::Rc<Vec<Row>> {
 		if self.rows_all_cache.is_none() {
 			let v = match &self.report {
@@ -2511,6 +2793,9 @@ impl App {
 		self.rows_all_cache.clone().unwrap_or_default()
 	}
 
+	/// Opens a row in Compare: its whole file, with the row selected and visible.
+	///
+	/// Открыть строку в сверке: весь её файл, строка выделена и видна.
 	fn open_pair(&mut self, idx: usize) {
 		let Some(d) = self.data.as_ref() else { return };
 		let p = &d.pairs[idx];
@@ -2836,6 +3121,9 @@ impl App {
 		}
 	}
 
+	/// The "Icons in the text" window: the unpacked game folder, the device, assignment of the 900+ codes.
+	///
+	/// Окно «Значки в русском тексте»: папка разобранной игры, устройство, назначение кодов 900+.
 	fn buttons_window(&mut self, ctx: &egui::Context) {
 		use crate::calvard_buttons::{self as kb, pad_table};
 		let devs = kb::devices();
@@ -3091,6 +3379,9 @@ impl App {
 		}
 	}
 
+	/// The Hidden window: everything removed with "Not an error", with its section and a Restore button.
+	///
+	/// Окно «Скрытые»: всё, что убрано кнопкой «Не ошибка», с разделом и кнопкой «Вернуть».
 	fn hidden_window(&mut self, ctx: &egui::Context, all: &[Row]) {
 		let p = self.pal;
 		let mut list: Vec<(String, String, String, String)> = Vec::new();
@@ -3197,6 +3488,11 @@ impl App {
 
 const BAR_W: f32 = 14.0;
 
+/// Scroll bar: an outlined track and a thumb in the button color (at least 64 pixels long).
+/// Returns the new offset if the thumb was dragged or the track was clicked.
+///
+/// Полоса прокрутки: дорожка с контуром и ползунок цвета кнопок (не короче 64 точек).
+/// Возвращает новое смещение, если ползунок потащили или щёлкнули по дорожке.
 fn vbar(ui: &egui::Ui, p: &Pal, id: &'static str, track: Rect, offset: f32, content: f32, view: f32) -> Option<f32> {
 	if content <= view + 1.0 || track.height() < 20.0 {
 		return None;

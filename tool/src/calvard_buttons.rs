@@ -1,3 +1,25 @@
+//! Icons in the Compare text: <I…> codes are drawn with pictures from the game's textures.
+//!
+//! * <I0>…<I440> are cells of the game's icon texture icons.png (a 21×21 grid of 48-pixel cells): items,
+//!   statuses, "!" markers, PlayStation buttons. They are shown as they are.
+//! * <I900> and up are "actions" (open the menu, search…). Which button an action uses is stored in the
+//!   game's executable, so each number is assigned once to a gamepad button (by position: "bottom", "R3"…)
+//!   and separately to a key. The picture comes from ph3_button_prompts.png (PC version, 128-pixel grid):
+//!   five gamepad sets with the buttons in the same places, plus keyboard and mouse.
+//!
+//! Display only: nothing is written to the translation files.
+//!
+//! Значки в тексте Сверки: коды <I…> показываются картинками из текстур игры.
+//!
+//! * <I0>…<I440> — ячейки текстуры значков игры icons.png (сетка 21×21 по 48 точек): предметы,
+//! статусы, «!»-точки, кнопки PlayStation из отладочной сцены. Показываются сами.
+//! * <I900> и выше — «действия» (открыть меню, поиск осколков…). Какая это кнопка, записано в самой
+//! программе игры, поэтому номер один раз назначается кнопкой геймпада (по месту: «нижняя», «R3»…)
+//! и отдельно — клавишей. Значок берётся из ph3_button_prompts.png (PC-версия, сетка 128 точек):
+//! там пять наборов геймпадов с кнопками на одних и тех же местах, клавиатура и мышь.
+//!
+//! Только для показа: в файлы перевода ничего не пишется.
+
 #[allow(unused_imports)]
 use calvard_tool::{leprintln, lformat, lprintln};
 #[allow(unused_imports)]
@@ -6,17 +28,32 @@ use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
+/// Placeholder character for an <In> code in the text (Unicode private use area, never used in the game texts).
+///
+/// Символ-заместитель для кода <In> в тексте (частная область Unicode, в текстах игр не встречается).
 pub const SENT0: u32 = 0xF0000;
+/// Number of cells in the icons.png texture (21×21).
+///
+/// Номера ячеек текстуры icons.png (21×21).
 pub const ATLAS_MAX: u32 = 441;
 
+/// True if the code is an icon from the game texture (shown as is), not an action button.
+///
+/// Значок из текстуры игры (показывается сам), а не кнопка-действие.
 pub fn is_atlas(n: u32) -> bool {
 	n < ATLAS_MAX
 }
 
+/// How the code is written in the text: <I912>.
+///
+/// Как код записан в тексте: <I912>.
 pub fn code_label(n: u32) -> String {
 	format!("<I{n}>")
 }
 
+/// Device names.
+///
+/// Названия устройств.
 pub fn devices() -> [&'static str; 6] {
 	devices_list()
 }
@@ -24,6 +61,9 @@ pub fn devices() -> [&'static str; 6] {
 pub fn devices_list() -> [&'static str; 6] {
 	["PlayStation", "Xbox", "Nintendo Switch", "Steam Deck", "Stadia", tr("Клавиатура", "Keyboard")]
 }
+/// First row of each set in ph3_button_prompts.png: PlayStation, Xbox, Switch, Steam Deck (with "•••"), Stadia.
+///
+/// Первая строка набора в ph3_button_prompts.png: PlayStation, Xbox, Switch, Steam Deck (с «•••»), Stadia.
 const SET_ROW: [u32; 5] = [0, 4, 12, 16, 8];
 
 pub fn pad_table() -> Vec<(&'static str, &'static str, u32, u32)> {
@@ -52,6 +92,9 @@ pub fn pad_table() -> Vec<(&'static str, &'static str, u32, u32)> {
 ]
 }
 
+/// Keyboard and mouse: (key, row, column) in ph3_button_prompts.png.
+///
+/// Клавиши и мышь: (ключ, строка, столбец) в ph3_button_prompts.png.
 pub fn keys() -> Vec<(String, u32, u32)> {
 	let mut v = Vec::new();
 	let mut row = |r: u32, c0: u32, names: &[&str]| {
@@ -75,6 +118,9 @@ pub fn keys() -> Vec<(String, u32, u32)> {
 	v
 }
 
+/// Wide icons in icons.png that take two cells: L1, R1, touchpad, L2, R2…
+///
+/// Широкие значки в icons.png (две ячейки): L1, R1, тачпад, L2, R2…
 fn atlas_width(n: u32) -> u32 {
 	match n {
 		214 | 216 | 218 | 220 | 222 | 235 | 237 | 256 | 258 => 2,
@@ -82,6 +128,11 @@ fn atlas_width(n: u32) -> u32 {
 	}
 }
 
+/// Default button of an action code, taken from the game's layout files (misc/layout_pc_eng/*.lay): elements with
+/// button_prompt_id are named after the PlayStation buttons (cross, circle, triangle, l1, L2_prev_button…).
+///
+/// Кнопка по умолчанию — из файлов раскладки игры и скриншотов PlayStation-управления (misc/layout_pc_eng/*.lay): элементы с button_prompt_id
+/// названы там по кнопкам PlayStation консольной версии (cross, circle, triangle, l1, L2_prev_button…).
 pub fn default_pad(n: u32) -> Option<&'static str> {
 	Some(match n {
 		900 | 1062 | 1126 => "south",
@@ -128,6 +179,9 @@ pub fn default_pad(n: u32) -> Option<&'static str> {
 	})
 }
 
+/// What an action code does, from the game's help pictures (note_help*.png + prompts.json) and the menu layout.
+///
+/// Что делает код — из картинок справки игры (note_help*.png + prompts.json) и раскладки меню.
 pub fn action_name(n: u32) -> Option<&'static str> {
 	Some(match n {
 		900 => tr("подтвердить / говорить / осмотреть", "confirm / talk / examine"),
@@ -193,34 +247,70 @@ pub struct Buttons {
 	pub on: bool,
 	pub device: usize,
 	pub game_dir: String,
+	/// code number -> gamepad button (a key from PAD)
+	///
+	/// номер -> кнопка геймпада (ключ из PAD)
 	pub pad: BTreeMap<u32, String>,
+	/// code number -> keyboard key
+	///
+	/// номер -> клавиша
 	pub kb: BTreeMap<u32, String>,
 	icons: Option<image::RgbaImage>,
 	prompts: Option<image::RgbaImage>,
 
+	/// ItemTableData record number (t_item.tbl) -> icons.png cell
+	///
+	/// Калвард: номер записи ItemTableData (t_item.tbl) -> ячейка icons.png
 	pub kai_items: HashMap<u32, u32>,
+	/// SkillParam record number (t_skill.tbl) -> craft icon (290 C, 292 support, 293 S)
+	///
+	/// Калвард: номер записи SkillParam (t_skill.tbl) -> значок ремесла (290 C, 292 поддержка, 293 S)
 	pub kai_skills: HashMap<u32, u32>,
+	/// codes {17}{ID} (item, 0) and {21}{ID} (craft, 1): (kind, ID) -> record number in the table
+	///
+	/// коды {17}{ID} (предмет, 0) и {21}{ID} (ремесло, 1): (вид, ID) -> номер записи в таблице
 	pub kai_ids: HashMap<(u8, u32), u32>,
+	/// SkillParam record number -> power icon (E…SS, X, XX) by the SkillPowerIcon table
+	///
+	/// Калвард: номер записи SkillParam -> значок силы (E…SS, X, XX) по таблице SkillPowerIcon
 	pub kai_skill_rank: HashMap<u32, Vec<u32>>,
 	pub kai_item_tail: HashMap<u32, Vec<u32>>,
+	/// SkillRangeHelpData record number (t_itemhelp.tbl) -> area icon (294 One, 299 Self…)
+	///
+	/// Калвард: номер записи SkillRangeHelpData (t_itemhelp.tbl) -> значок дальности (294 One, 299 Self…)
 	pub kai_ranges: HashMap<u32, u32>,
+	/// icons of t_itemhelp rows by the key "Section#number.field" (effects, parameters, elements)
+	///
+	/// Калвард: значки строк t_itemhelp по ключу «Раздел#номер.поле» (эффекты, параметры, стихии)
 	pub kai_help: HashMap<String, u32>,
 	kai_items_from: Option<PathBuf>,
 	loaded_from: String,
 	cache: HashMap<String, Option<(TextureHandle, f32)>>,
+	/// icon width / height (for its place in the line; computed without the graphics card)
+	///
+	/// ширина/высота значка (для места в строке; считается без видеокарты)
 	aspects: std::cell::RefCell<HashMap<String, f32>>,
 	nonempty: std::cell::RefCell<HashMap<String, bool>>,
 	pub status: String,
 }
 
+/// File with the button assignments.
+///
+/// Назначения кнопок.
 pub fn map_file() -> &'static str {
 	"CalvardCompare_buttons.txt"
 }
 
 pub use calvard_tool::pack;
 
+/// Built-in icon sets: the "Icons\<folder>" folder next to the program: (name, folder).
+///
+/// Калвард: встроенные наборы значков — папка «Значки\<папка>» рядом с программой: (название, папка).
 pub const KAI_GAMES: [(&str, &str); 3] = [("Daybreak 1", "Daybreak-1"), ("Daybreak 2", "Daybreak-2"), ("Horizon", "Horizon")];
 
+/// The "Icons" folder next to the program.
+///
+/// Папка «Значки» рядом с программой.
 pub fn icons_root() -> PathBuf {
 	crate::gui_common::exe_dir().join(tr("Значки", "Icons"))
 }
@@ -265,6 +355,9 @@ impl Buttons {
 		let _ = std::fs::write(crate::gui_common::exe_dir().join(map_file()), s);
 	}
 
+	/// Loads the icons of the chosen set (from data.dat or the "Icons" folder) if they are not loaded yet.
+	///
+	/// Загрузить значки выбранного набора («data.dat» или папка «Значки»), если ещё не загружены.
 	pub fn ensure_loaded(&mut self) {
 		if !KAI_GAMES.iter().any(|g| g.1 == self.game_dir.trim()) {
 			let l = self.game_dir.to_lowercase();
@@ -306,6 +399,9 @@ impl Buttons {
 			lformat!("icons.png (предметы, статусы, «!») — {} · ph3_button_prompts.png (кнопки устройств) — {}", "icons.png (items, statuses, '!') {} · ph3_button_prompts.png (device buttons) {}", yes(self.icons.is_some()), yes(self.prompts.is_some()))
 		};
 	}
+	/// Reads t_item.tbl (the first one found in the given places) if it is not read yet.
+	///
+	/// Калвард: прочитать t_item.tbl (первый найденный из списка мест), если ещё не прочитан.
 	pub fn load_kai_items(&mut self, places: &[PathBuf]) {
 		let gd = PathBuf::from(self.game_dir.trim());
 		let mut all: Vec<PathBuf> = places.to_vec();
@@ -350,6 +446,9 @@ impl Buttons {
 		}
 	}
 
+	/// Whether the code will be drawn as an icon (otherwise as a framed number).
+	///
+	/// Будет ли код нарисован значком (иначе — номер в рамке).
 	pub fn drawable(&self, n: u32) -> bool {
 		if is_atlas(n) {
 
@@ -361,14 +460,23 @@ impl Buttons {
 		}
 	}
 
+	/// Gamepad button of a code: the user's assignment or the one from the game files.
+	///
+	/// Кнопка геймпада кода: своя (назначенная) или из файлов игры.
 	pub fn pad_of(&self, n: u32) -> Option<String> {
 		self.pad.get(&n).cloned().or_else(|| default_pad(n).map(str::to_string))
 	}
 
+	/// Assigned by the user (not taken from the game files).
+	///
+	/// Назначено вручную (а не взято из файлов игры).
 	pub fn is_custom(&self, n: u32) -> bool {
 		if self.device == 5 { self.kb.contains_key(&n) } else { self.pad.contains_key(&n) }
 	}
 
+	/// Keyboard key assigned to a code.
+	///
+	/// Клавиша кода (назначенная).
 	pub fn kb_of(&self, n: u32) -> Option<String> {
 		self.kb.get(&n).cloned()
 	}
@@ -377,10 +485,16 @@ impl Buttons {
 		self.icons.is_some() || self.prompts.is_some()
 	}
 
+	/// Texture of a key: 0 is the icons (icons.png), anything else is buttons and keys (ph3_button_prompts.png).
+	///
+	/// Какая текстура у ключа: 0 — значки (icons.png), остальное — кнопки и клавиши (ph3_button_prompts.png).
 	fn src_img(&self, src: u8) -> Option<&image::RgbaImage> {
 		if src == 0 { self.icons.as_ref() } else { self.prompts.as_ref() }
 	}
 
+	/// The assignment or the device changed: the icons must be rebuilt.
+	///
+	/// Сменили назначение или устройство — значки пересобрать.
 	pub fn changed(&mut self) {
 		self.cache.retain(|k, _| k.starts_with("i:"));
 		self.aspects.borrow_mut().retain(|k, _| k.starts_with("i:"));
@@ -401,6 +515,9 @@ impl Buttons {
 
 	}
 
+	/// Cells of all buttons of a key (for a combination, of each part).
+	///
+	/// Места всех кнопок ключа (для комбинаций — каждой части).
 	fn cells_of(key: &str) -> Option<Vec<(u32, u32, u32, u32)>> {
 		let (pre, body) = if let Some(b) = key.strip_prefix("k:") {
 			("k:".to_string(), b)
@@ -430,6 +547,9 @@ impl Buttons {
 		}
 	}
 
+	/// Width / height of the icon of code n (by the opaque part of the picture).
+	///
+	/// Ширина/высота значка кода n (по непрозрачной части картинки).
 	pub fn aspect(&self, n: u32) -> f32 {
 		let Some((key, rects, src)) = self.locate(n) else { return 1.0 };
 		if let Some(a) = self.aspects.borrow().get(&key) {
@@ -441,6 +561,9 @@ impl Buttons {
 		a
 	}
 
+	/// Cuts an icon out without its transparent margins.
+	///
+	/// Вырезать значок без прозрачных полей.
 	fn trimmed(img: &image::RgbaImage, x: u32, y: u32, w: u32, h: u32) -> Option<image::RgbaImage> {
 		if x + w > img.width() || y + h > img.height() {
 			return None;
@@ -461,6 +584,9 @@ impl Buttons {
 		Some(image::imageops::crop_imm(&sub, x0, y0, x1 - x0, y1 - y0).to_image())
 	}
 
+	/// One icon or a combination: the parts side by side with "+" between them.
+	///
+	/// Один значок или комбинация: части рядом, между ними «+».
 	fn compose(img: &image::RgbaImage, rects: &[(u32, u32, u32, u32)]) -> Option<image::RgbaImage> {
 		let parts: Vec<image::RgbaImage> = rects.iter().map(|&(x, y, w, h)| Self::trimmed(img, x, y, w, h)).collect::<Option<_>>()?;
 		if parts.len() == 1 {
@@ -501,6 +627,9 @@ impl Buttons {
 		(tex, t.width() as f32 / t.height() as f32)
 	}
 
+	/// Icon of code n on the chosen device: (texture, width / height). None if it is not found or not assigned.
+	///
+	/// Значок для кода n на выбранном устройстве: (текстура, ширина/высота). None — не найден или не назначен.
 	pub fn icon(&mut self, ctx: &egui::Context, n: u32) -> Option<(TextureHandle, f32)> {
 		let (key, rects, src) = self.locate(n)?;
 		if let Some(v) = self.cache.get(&key) {
@@ -512,6 +641,9 @@ impl Buttons {
 		v
 	}
 
+	/// Icon of a button by its key "p:device:button" / "k:key" (for the palette in the assignment window).
+	///
+	/// Значок кнопки по ключу «p:устройство:кнопка» / «k:клавиша» (для палитры в окне назначения).
 	pub fn cell(&mut self, ctx: &egui::Context, key: &str) -> Option<(TextureHandle, f32)> {
 		if let Some(v) = self.cache.get(key) {
 			return v.clone();
@@ -522,6 +654,9 @@ impl Buttons {
 		v
 	}
 
+	/// Assignment label: "R3", "Q" or nothing.
+	///
+	/// Подпись назначения: «R3», «Q» или пусто.
 	pub fn label(&self, n: u32) -> Option<String> {
 		if self.device == 5 {
 			self.kb_of(n)
@@ -531,6 +666,9 @@ impl Buttons {
 	}
 }
 
+/// Parts of a combination "L2+R2" / "Ctrl+Num +": a "+" at the end of a part (the Num + key) stays with it.
+///
+/// Части комбинации «L2+R2» / «Ctrl+Num +»: «+» в конце части (клавиша Num +) остаётся при ней.
 pub fn split_combo(s: &str) -> Vec<String> {
 	let mut v: Vec<String> = Vec::new();
 	for seg in s.split('+') {
@@ -553,6 +691,9 @@ pub fn split_combo(s: &str) -> Vec<String> {
 	v
 }
 
+/// Replaces <In> codes with placeholder characters (before cleaning, so they are not cut out).
+///
+/// Заменить коды <In> на символы-заместители (до clean, чтобы они не вырезались).
 pub fn mark_codes(s: &str) -> String {
 	let mut out = String::with_capacity(s.len());
 	let mut rest = s;
@@ -573,10 +714,18 @@ pub fn mark_codes(s: &str) -> String {
 	out
 }
 
+/// Whether the text has icon codes (a quick check before markup).
+///
+/// Есть ли в тексте коды значков (быстрая проверка перед разметкой).
 pub fn has_codes(s: &str) -> bool {
 	s.contains("<I")
 }
 
+/// t_item.tbl ("#TBL"), section ItemTableData: the icon number is at +26; for equipment (icon 0) it depends on the
+/// kind: weapon is 22 + character number, then shield, armor, shoes, accessories…
+///
+/// Калвард: t_item.tbl («#TBL»), раздел ItemTableData: в записи номер значка (+26),
+/// а у снаряжения (значок 0) — по виду: оружие — 22 + номер персонажа, щит, броня, обувь, аксессуары…
 pub fn parse_kai_t_item(d: &[u8]) -> HashMap<u32, u32> {
 	let mut m = HashMap::new();
 	let u32at = |o: usize| d.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize);
@@ -658,6 +807,9 @@ pub fn parse_kai_t_item(d: &[u8]) -> HashMap<u32, u32> {
 	m
 }
 
+/// Section of a #TBL table: record ID (u16 at the start) -> record number (ItemTableData#N in t_item.xlsx).
+///
+/// Раздел таблицы #TBL: ID записи (u16 в начале) -> номер записи (ItemTableData#N в t_item.xlsx).
 pub fn parse_tbl_ids(d: &[u8], section: &str) -> HashMap<u32, u32> {
 	let mut m = HashMap::new();
 	let u32at = |o: usize| d.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize);
@@ -679,6 +831,9 @@ pub fn parse_tbl_ids(d: &[u8], section: &str) -> HashMap<u32, u32> {
 	m
 }
 
+/// t_skill.tbl, section SkillParam: type (+16) 2 is a craft, 3 an S-craft; "Z" in the flags (+8) is a support craft.
+///
+/// Калвард: t_skill.tbl, раздел SkillParam: тип (+16) 2 — ремесло, 3 — S-ремесло; в флагах (+8) «Z» — поддержка.
 pub fn parse_kai_t_skill(d: &[u8]) -> HashMap<u32, u32> {
 	let mut m = HashMap::new();
 	let u32at = |o: usize| d.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize);
@@ -709,6 +864,9 @@ pub fn parse_kai_t_skill(d: &[u8]) -> HashMap<u32, u32> {
 	m
 }
 
+/// Icon stored in a #TBL section at offset `at` (u16): record number -> icon.
+///
+/// Калвард: значок, записанный в разделе таблицы #TBL по смещению `at` (u16): номер записи -> значок.
 pub fn parse_kai_section_icon(d: &[u8], section: &str, at: usize) -> HashMap<u32, u32> {
 	let mut m = HashMap::new();
 	let u32at = |o: usize| d.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize);
@@ -733,6 +891,11 @@ pub fn parse_kai_section_icon(d: &[u8], section: &str, at: usize) -> HashMap<u32
 }
 
 
+/// Icons at the end of a craft line, as in the Crafts menu: effect (+142), area (+32, target from the flags at +8),
+/// power (+52) by the SkillPowerIcon thresholds (threshold, icon).
+///
+/// Калвард: значки в конце строки ремесла, как в меню «Crafts»: эффект (+142), радиус (+32 и цель по флагам +8),
+/// сила (+52) по порогам SkillPowerIcon (порог, значок).
 pub fn parse_kai_skill_rank(d: &[u8]) -> HashMap<u32, Vec<u32>> {
 	let mut m = HashMap::new();
 	let u32at = |o: usize| d.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize);
@@ -776,6 +939,11 @@ pub fn parse_kai_skill_rank(d: &[u8]) -> HashMap<u32, Vec<u32>> {
 	m
 }
 
+/// Area icon from the shape byte and the target flags (F: allies, E: enemies).
+/// 294 single (enemy), 295 circle (enemy), 296 line, 298 all (enemies), 299 single (ally / self), 300 circle (allies), 301 all allies.
+///
+/// Калвард: сетка радиуса по байту формы и флагам цели (F — союзники, E — враги).
+/// 294 одна (враг), 295 круг (враг), 296 линия, 298 все (враги), 299 одна (союзник/на себя), 300 круг (союзники), 301 все союзники.
 fn kai_range_icon(shape: u8, flags: &[u8]) -> Option<u32> {
 	let ally = flags.contains(&b'F') || !flags.contains(&b'E');
 	if shape & 0x80 != 0 {
@@ -791,6 +959,9 @@ fn kai_range_icon(shape: u8, flags: &[u8]) -> Option<u32> {
 	}
 }
 
+/// t_item.tbl: for consumables, the effect icon (+28) and the area (+32, target from the flags at +8), as in the inventory.
+///
+/// Калвард: t_item.tbl — у расходников значок эффекта (+28) и радиус (+32, цель по флагам +8), как в инвентаре.
 pub fn parse_kai_item_tail(d: &[u8]) -> HashMap<u32, Vec<u32>> {
 	let mut m = HashMap::new();
 	let u32at = |o: usize| d.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize);
@@ -822,6 +993,11 @@ pub fn parse_kai_item_tail(d: &[u8]) -> HashMap<u32, Vec<u32>> {
 	m
 }
 
+/// Interface texts next to which the game draws an icon by itself (there is no code in the text).
+/// Checked against screenshots of the game.
+///
+/// Калвард: надписи интерфейса, рядом с которыми игра рисует значок сама (кода в тексте нет).
+/// Сверено со скриншотами: карта Грим Гартена, плитки Märchen Garten, расшифровка гримуара.
 pub fn ui_icon(file: &str, id: &str) -> Option<u32> {
 	let f = file.rsplit('/').next().unwrap_or(file);
 	if f.starts_with("t_text.") {
@@ -873,9 +1049,22 @@ pub fn ui_icon(file: &str, id: &str) -> Option<u32> {
 }
 
 
+/// Status icons (t_condition_info: ConditionInfoTableData#k.state_name; in Horizon also t_itemhelp ConditionHelpData#k.text1/2).
+/// The tables have no icon numbers, so they are matched by the game guide (Status Changes 1–3) and the craft effect icons.
+/// Record numbers differ between the games; the game is told by the number of ConditionInfoTableData records:
+/// 68 is Horizon, 54 Daybreak, 59 Daybreak II. Where the record has an icon field (Horizon / Daybreak II +84,
+/// Daybreak +80), it is used; where it is 0, the icon comes from the game's help.
+///
+/// Калвард: значки статусов (t_condition_info: ConditionInfoTableData#k.state_name; Horizon — ещё t_itemhelp ConditionHelpData#k.text1/2).
+/// В таблицах номера значка нет — сопоставлено по гайду игры (Status Changes 1–3) и значкам эффектов ремёсел.
+/// Номера записей у игр разные; игра определяется по числу записей ConditionInfoTableData: 68 — Horizon, 54 — Daybreak, 59 — Daybreak II.
+/// Значок статуса: поле записи ConditionInfoTableData (Horizon/DB2 +84, DB1 +80); где там 0 — по справке игры (Щит ОЗ 309, Delay 359).
 const COND_HZ: [u32; 68] = [322, 316, 315, 317, 318, 320, 325, 319, 321, 326, 309, 0, 332, 333, 334, 0, 359, 314, 365, 382, 383, 384, 335, 312, 313, 324, 310, 388, 386, 387, 311, 356, 356, 357, 327, 328, 329, 385, 0, 264, 348, 349, 350, 351, 336, 338, 340, 342, 344, 346, 352, 353, 354, 355, 337, 339, 341, 343, 345, 347, 330, 331, 361, 362, 363, 364, 250, 251];
 const COND_D1: [u32; 54] = [322, 316, 315, 317, 318, 320, 325, 319, 321, 326, 309, 0, 332, 333, 334, 0, 359, 314, 335, 312, 313, 324, 310, 311, 356, 327, 328, 329, 348, 349, 350, 351, 336, 338, 340, 342, 344, 346, 352, 353, 354, 355, 337, 339, 341, 343, 345, 347, 330, 331, 361, 362, 363, 364];
 const COND_D2: [u32; 59] = [322, 316, 315, 317, 318, 320, 325, 319, 321, 326, 309, 0, 332, 333, 334, 0, 359, 314, 365, 335, 312, 313, 324, 310, 388, 386, 387, 311, 356, 357, 327, 328, 329, 348, 349, 350, 351, 336, 338, 340, 342, 344, 346, 352, 353, 354, 355, 337, 339, 341, 343, 345, 347, 330, 331, 361, 362, 363, 364];
+/// Horizon, t_itemhelp ConditionHelpData#k (status names in tooltips: "Rot %d%%").
+///
+/// Horizon, t_itemhelp ConditionHelpData#k (названия статусов в подсказках: «Rot %d%%»).
 const COND_HELP_HZ: [u32; 21] = [322, 316, 315, 317, 318, 320, 325, 319, 321, 326, 0, 0, 333, 334, 314, 314, 335, 312, 313, 324, 311];
 
 pub fn cond_icons(d: &calvard_tool::calvard::compare::Data) -> HashMap<usize, u32> {
@@ -915,6 +1104,11 @@ pub fn cond_icons(d: &calvard_tool::calvard::compare::Data) -> HashMap<usize, u3
 	m
 }
 
+/// Lines whose icon is stored in another field of the same record ("<I88>" next to "Time Quartz"):
+/// index of the pair with the text -> icon number.
+///
+/// Калвард: строки, у которых значок записан в соседнем поле той же записи («<I88>» рядом с «Time Quartz»):
+/// индекс пары с текстом -> номер значка.
 pub fn sibling_icons(d: &calvard_tool::calvard::compare::Data) -> HashMap<usize, u32> {
 	let mut icon_of: HashMap<(String, String), u32> = HashMap::new();
 	for p in &d.pairs {
@@ -938,11 +1132,17 @@ pub fn sibling_icons(d: &calvard_tool::calvard::compare::Data) -> HashMap<usize,
 	m
 }
 
+/// Placeholder character -> code number.
+///
+/// Символ-заместитель -> номер кода.
 pub fn code_of(c: char) -> Option<u32> {
 	let v = c as u32;
 	(SENT0..SENT0 + 0xFFFF).contains(&v).then(|| v - SENT0)
 }
 
+/// All <In> codes in the Russian text: number -> (how many times, an example of the text around it).
+///
+/// Все коды <In> в русском тексте: номер -> (сколько раз, пример текста вокруг).
 pub fn scan(texts: impl Iterator<Item = String>) -> BTreeMap<u32, (usize, String)> {
 	let mut m: BTreeMap<u32, (usize, String)> = BTreeMap::new();
 	for t in texts {
@@ -973,6 +1173,9 @@ pub fn scan(texts: impl Iterator<Item = String>) -> BTreeMap<u32, (usize, String
 mod tests {
 	use super::*;
 
+	/// Number of records in a #TBL section.
+	///
+	/// Число записей раздела #TBL.
 	fn tbl_rows(d: &[u8], section: &str) -> usize {
 		let u32at = |o: usize| d.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize);
 		(0..u32at(4).unwrap_or(0)).find_map(|i| (d.get(8 + i * 80..8 + i * 80 + 64)?.split(|&c| c == 0).next()? == section.as_bytes()).then(|| u32at(8 + i * 80 + 76)).flatten()).unwrap_or(0)

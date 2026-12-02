@@ -1,3 +1,11 @@
+//! .dds textures (BC1/BC2/BC3/BC4/BC5/BC7 and uncompressed RGBA; plain, cube maps and arrays) <-> PNG.
+//! A cube map or an array goes into the PNG as a strip: faces (layers) one under another, in file order
+//! (for a cube: +X, −X, +Y, −Y, +Z, −Z). BC4 becomes a gray picture, BC5 the red and green channels.
+//!
+//! Текстуры .dds (BC1/BC2/BC3/BC4/BC5/BC7 и несжатые RGBA; обычные, кубические и массивы) <-> PNG.
+//! Кубическая текстура и массив — в PNG полосой: грани (слои) одна под другой, в порядке файла
+//! (у куба: +X, −X, +Y, −Y, +Z, −Z). BC4 в PNG — серая картинка, BC5 — красный и зелёный каналы.
+
 #[allow(unused_imports)]
 use crate::{leprintln, lformat, lprintln};
 #[allow(unused_imports)]
@@ -84,6 +92,9 @@ fn level_size(fmt: Fmt, w: u32, h: u32) -> usize {
 	}
 }
 
+/// Whether this texture can be converted to PNG and back.
+///
+/// Можно ли перевести эту текстуру в PNG и обратно.
 pub fn supported(d: &[u8]) -> bool {
 	info(d).is_ok()
 }
@@ -131,6 +142,9 @@ fn encode_level(img: &RgbaImage, fmt: Fmt) -> Vec<u8> {
 	}
 }
 
+/// PNG + the original DDS -> a new DDS in the same format (with mip levels, as in the original).
+///
+/// PNG + исходный DDS -> новый DDS того же формата (с mip-уровнями, как в оригинале).
 pub fn compile(png: &[u8], orig: &[u8]) -> Result<(Vec<u8>, Option<String>), String> {
 	let i = info(orig)?;
 	let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| lformat!("не удалось прочитать PNG: {e}", "could not read the PNG: {e}"))?.to_rgba8();
@@ -161,6 +175,9 @@ pub fn compile(png: &[u8], orig: &[u8]) -> Result<(Vec<u8>, Option<String>), Str
 	Ok((out, warn))
 }
 
+/// Lossless PNG with light compression: about 27 times faster than the default, the file is about 20% larger.
+///
+/// PNG без потерь, слабое сжатие: в ~27 раз быстрее стандартного, файл больше на ~20%.
 fn to_png(img: &image::RgbaImage) -> Result<Vec<u8>, String> {
 	use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 	use image::ImageEncoder;
@@ -171,6 +188,9 @@ fn to_png(img: &image::RgbaImage) -> Result<Vec<u8>, String> {
 	Ok(png)
 }
 
+/// BC7 settings: opaque_very_fast without alpha, alpha_very_fast with it.
+///
+/// Настройка сжатия BC7: без прозрачности — opaque_very_fast, с прозрачностью — alpha_very_fast.
 fn bc7_settings(rgba: &[u8]) -> block_compression::BC7Settings {
 	use block_compression::BC7Settings;
 	if rgba.chunks_exact(4).all(|p| p[3] == 255) { BC7Settings::opaque_very_fast() } else { BC7Settings::alpha_very_fast() }

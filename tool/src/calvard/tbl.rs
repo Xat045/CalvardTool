@@ -1,3 +1,15 @@
+//! Tables .tbl (#TBL, Kuro / Kai engine) <-> Excel.
+//!
+//! Where the text fields are is taken from the KuroTools schemas (MIT, Nhan Nguyen).
+//! Building "by appending": changed strings are added at the end of the file and only the pointers of those fields
+//! change, so the rest of the data stays byte for byte as it was.
+//!
+//! Таблицы .tbl (#TBL, движок Kuro/Kai) <-> Excel.
+//!
+//! Где лежат текстовые поля, берётся из схем KuroTools (MIT, Nhan Nguyen).
+//! Сборка «дописыванием»: изменённые строки добавляются в конец файла, и меняются
+//! только указатели этих полей — остальные данные остаются байт-в-байт как были.
+
 #[allow(unused_imports)]
 use crate::{leprintln, lformat, lprintln};
 #[allow(unused_imports)]
@@ -49,10 +61,16 @@ fn headers(d: &[u8]) -> Result<Vec<Header>, String> {
 	Ok(out)
 }
 
+/// End of the section data (the strings follow). Saturating, so a damaged header doesn't crash the program.
+///
+/// Конец данных разделов (дальше — строки). С насыщением: повреждённый заголовок не должен ронять программу.
 fn data_end(hs: &[Header]) -> usize {
 	hs.iter().map(|h| h.start.saturating_add(h.len.saturating_mul(h.count))).max().unwrap_or(0)
 }
 
+/// KuroTools schemas, parsed once per thread.
+///
+/// Схемы KuroTools, разобранные один раз на поток.
 fn with_schemas<R>(f: impl FnOnce(&Value) -> R) -> R {
 	thread_local! {
 		static DB: Value = serde_json::from_str(SCHEMAS).unwrap();
@@ -60,6 +78,9 @@ fn with_schemas<R>(f: impl FnOnce(&Value) -> R) -> R {
 	DB.with(f)
 }
 
+/// Names of the text fields of a section (in all schema variants).
+///
+/// Имена текстовых полей раздела (во всех вариантах схемы).
 pub fn text_field_names(name: &str) -> Vec<String> {
 	with_schemas(|db| {
 		let mut out = Vec::new();
@@ -74,6 +95,9 @@ pub fn text_field_names(name: &str) -> Vec<String> {
 	})
 }
 
+/// Text fields of a section: (offset in the record, field name).
+///
+/// Текстовые поля раздела: (смещение в записи, имя поля).
 pub(super) fn text_fields(name: &str, len: usize) -> Option<Vec<(usize, String)>> {
 	with_schemas(|db| {
 		let list = db.get(name)?.as_array()?;
@@ -91,6 +115,9 @@ pub(super) fn text_fields(name: &str, len: usize) -> Option<Vec<(usize, String)>
 	})
 }
 
+/// A section that has text fields in some game of the series (the name is known from the schemas).
+///
+/// Раздел, у которого в какой-нибудь игре серии есть текстовые поля (имя знакомо по схемам).
 pub(super) fn known_text_section(name: &str) -> bool {
 	with_schemas(|db| {
 		db.get(name).and_then(|l| l.as_array()).map(|l| l.iter().any(|s| s["text"].as_array().map(|t| !t.is_empty()).unwrap_or(false))).unwrap_or(false)
@@ -108,6 +135,11 @@ pub(super) fn always_text(key: &str) -> bool {
 	})
 }
 
+/// Fields of a section: from the KuroTools schema, or if there is none (another game version), by searching for
+/// 8-byte fields that point to strings at the end of the file in every record.
+///
+/// Поля раздела: по схеме KuroTools, а если схемы нет (другая версия игры) — поиском:
+/// 8-байтовые поля, которые во всех записях указывают на строки в конце файла.
 fn fields_for(d: &[u8], h: &Header, data_end: usize) -> Option<Vec<(usize, String)>> {
 	if let Some(f) = text_fields(&h.name, h.len) {
 		return Some(f);
@@ -172,6 +204,9 @@ pub struct Row {
 	pub ptr_pos: usize,
 }
 
+/// All text strings of a table.
+///
+/// Все текстовые строки таблицы.
 pub fn rows(d: &[u8]) -> Result<(Vec<Row>, Vec<String>), String> {
 	let hs = headers(d)?;
 	let data_end = data_end(&hs);
@@ -210,6 +245,15 @@ pub(super) fn field_key(id: &str) -> String {
 	}
 }
 
+/// Service fields that must not be translated: model, AI file and animation names, flags.
+/// Told by the field name (model, face, script, file…, anim…, flag…) or by almost all values being short Latin
+/// "codes" without spaces (npc, yume, xipha, HC, NONE). If such a field is translated, the game can't find the file
+/// and crashes.
+///
+/// Служебные поля, которые нельзя переводить: имена моделей, файлов ИИ, анимаций, флаги.
+/// Признаки: имя поля (model, face, script, file…, anim…, flag…) или почти все значения поля —
+/// короткие латинские «коды» без пробелов (npc, yume, xipha, HC, NONE).
+/// Если такое поле перевести, игра не находит файл и падает (например, экран орбментов).
 pub(super) fn technical_set(rows: &[(String, String)]) -> std::collections::HashSet<String> {
 	let mut by: HashMap<String, (usize, usize)> = HashMap::new();
 	for (id, text) in rows {
@@ -254,6 +298,9 @@ pub fn decompile(d: &[u8], file_name: &str) -> Result<(Vec<u8>, usize, Vec<Strin
 	Ok((book, rows.len(), missing))
 }
 
+/// t_name: record number -> (character ID, model). Only for reference in Excel; not read when building.
+///
+/// t_name: номер записи -> (ID персонажа, модель). Только для справки в Excel, при сборке не читается.
 fn name_table_info(d: &[u8]) -> HashMap<usize, (u64, String)> {
 	let mut out = HashMap::new();
 	let Ok(hs) = headers(d) else { return out };
@@ -347,6 +394,9 @@ fn excel_unescape(s: &str) -> String {
 	out
 }
 
+/// Reads the texts from a workbook: (ID, text, pointer position, sheet row number).
+///
+/// Прочитать тексты из книги: (ID, текст, позиция указателя, номер строки листа).
 pub fn read_book(book: &[u8]) -> Result<Vec<(String, String, usize, usize)>, String> {
 	use calamine::{Reader, Xlsx};
 	let mut wb: Xlsx<_> = calamine::open_workbook_from_rs(std::io::Cursor::new(book.to_vec())).map_err(|e| lformat!("не удалось открыть Excel: {e}", "could not open Excel: {e}"))?;
@@ -364,10 +414,16 @@ pub fn read_book(book: &[u8]) -> Result<Vec<(String, String, usize, usize)>, Str
 	Ok(out)
 }
 
+/// Workbook + the original table -> a new table.
+///
+/// Книга + исходная таблица -> новая таблица.
 pub fn compile(book: &[u8], orig: &[u8]) -> Result<Vec<u8>, String> {
 	compile_checked(book, orig).map(|x| x.0)
 }
 
+/// The same, plus a list of skipped edits in service fields (they stay as in the original).
+///
+/// То же, плюс список пропущенных правок в служебных полях (они остаются как в оригинале).
 pub fn compile_checked(book: &[u8], orig: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
 	let rows = read_book(book)?;
 	let mut fields_at: HashMap<usize, String> = HashMap::new();

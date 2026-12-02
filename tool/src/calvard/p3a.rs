@@ -1,3 +1,7 @@
+//! .p3a archives (PH3ARCV) of the Kuro / Kai engine games: reading (lz4 / zstd) and writing (lz4, version 1200).
+//!
+//! Архивы .p3a (PH3ARCV) игр на движке Kuro/Kai: чтение (lz4/zstd) и запись (lz4, версия 1200).
+
 #[allow(unused_imports)]
 use crate::{leprintln, lformat, lprintln};
 #[allow(unused_imports)]
@@ -12,6 +16,9 @@ pub struct Entry {
 	pub cmp_size: u64,
 	pub unc_size: u64,
 	pub offset: u64,
+	/// xxh64 of the unpacked data (from the index): the content signature
+	///
+	/// xxh64 распакованных данных (из оглавления) — подпись содержимого
 	pub unc_hash: u64,
 }
 
@@ -19,7 +26,13 @@ pub struct Archive {
 	pub path: std::path::PathBuf,
 	pub entries: Vec<Entry>,
 	dict: Option<Vec<u8>>,
+	/// project folder for the files of this archive (the archive's path in the game without .p3a)
+	///
+	/// папка проекта для файлов этого архива (путь архива в игре без .p3a)
 	pub label: String,
+	/// for rebuilding: the header, the index as it is, the entry size, the zstd dictionary block
+	///
+	/// для пересборки: заголовок, оглавление как есть, размер записи, блок словаря zstd
 	head: Vec<u8>,
 	toc: Vec<u8>,
 	esize: usize,
@@ -34,6 +47,9 @@ fn u64at(d: &[u8], o: usize) -> Result<u64, String> {
 }
 
 impl Archive {
+	/// Reads only the index; file data is read on demand.
+	///
+	/// Читает только оглавление; данные файлов — по запросу.
 	pub fn open(path: &Path) -> Result<Archive, String> {
 		use std::io::{Read, Seek, SeekFrom};
 		let err = |e: std::io::Error| format!("{}: {e}", path.display());
@@ -146,6 +162,11 @@ fn zstd_unpack(archive: &Path, dict: Option<&[u8]>, raw: &[u8], size: usize) -> 
 	})
 }
 
+/// Verifies a written archive: opens it again, unpacks the files of `expect` (path inside the archive, data)
+/// and compares them byte by byte. Ok holds how many files were checked.
+///
+/// Проверка записанного архива: открыть заново, распаковать файлы `expect` (путь внутри архива, данные)
+/// и сравнить побайтно. Ok — сколько файлов проверено.
 pub fn verify<'a>(path: &Path, expect: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> Result<usize, String> {
 	let a = Archive::open(path)?;
 	let by: std::collections::HashMap<String, &Entry> = a.entries.iter().map(|e| (e.name.to_lowercase().replace('\\', "/"), e)).collect();
@@ -160,6 +181,9 @@ pub fn verify<'a>(path: &Path, expect: impl IntoIterator<Item = (&'a str, &'a [u
 	Ok(n)
 }
 
+/// A file already compressed into the build's temporary file: only these numbers stay in memory.
+///
+/// Файл, уже сжатый и лежащий во временном файле сборки: в памяти только эти числа.
 #[derive(Clone, Copy, Debug)]
 pub struct Spooled {
 	offset: u64,
@@ -169,6 +193,11 @@ pub struct Spooled {
 	unc_hash: u64,
 }
 
+/// Temporary build file: finished files are compressed into it so large archives are not kept in memory.
+/// It deletes itself when no longer needed.
+///
+/// Временный файл сборки: сюда сжимаются готовые файлы, чтобы большие архивы не держать в памяти.
+/// Удаляется сам, когда больше не нужен.
 pub struct Spool {
 	path: std::path::PathBuf,
 	file: std::sync::Mutex<(std::fs::File, u64)>,
@@ -180,6 +209,9 @@ impl Spool {
 		Ok(Spool { path: path.to_path_buf(), file: std::sync::Mutex::new((f, 0)) })
 	}
 
+	/// Compresses the data (LZ4) and appends it to the file. Can be called from several threads.
+	///
+	/// Сжать данные (LZ4) и дописать в файл. Можно вызывать из нескольких потоков.
 	pub fn put(&self, data: &[u8]) -> Result<Spooled, String> {
 		use std::io::Write;
 		let c = lz4_flex::block::compress(data);
@@ -199,6 +231,11 @@ impl Drop for Spool {
 	}
 }
 
+/// Verifies a written archive without loading it all into memory: files are read one by one and compared with the
+/// checksum of the built ones. Ok holds how many files were checked.
+///
+/// Проверка записанного архива без загрузки всего в память: файлы читаются по одному
+/// и сравниваются с контрольной суммой собранного. Ok — сколько файлов проверено.
 pub fn verify_spooled<'a>(path: &Path, expect: impl IntoIterator<Item = (&'a str, Spooled)>) -> Result<usize, String> {
 	let a = Archive::open(path)?;
 	let by: std::collections::HashMap<String, &Entry> = a.entries.iter().map(|e| (e.name.to_lowercase().replace('\\', "/"), e)).collect();
@@ -214,6 +251,9 @@ pub fn verify_spooled<'a>(path: &Path, expect: impl IntoIterator<Item = (&'a str
 	Ok(n)
 }
 
+/// Builds an archive (LZ4, version 1200). `files` is (path inside the archive, data).
+///
+/// Собрать архив (LZ4, версия 1200). `files` — (путь внутри архива, данные).
 pub fn write(files: &[(String, Vec<u8>)]) -> Vec<u8> {
 	let n = files.len();
 	let header_len = (48 + 304 * n).div_ceil(64) * 64;
@@ -284,6 +324,15 @@ pub fn rebuilt_size(src: &Archive, replace: &std::collections::HashMap<String, S
 	round(src.head.len() as u64 + src.toc.len() as u64 + dict) + total + added
 }
 
+/// Rebuilds a game archive: the same files in the same order; replaced ones (`replace`, keyed by the lowercase path,
+/// data in the temporary file `spool`) are taken already compressed (LZ4), the others are copied byte for byte together
+/// with their compression and dictionary. New files are appended at the end. Large archives are never loaded into memory
+/// whole. Returns (total files, replaced).
+///
+/// Пересобрать архив игры: те же файлы в том же порядке; заменённые (`replace`, ключ — путь в нижнем
+/// регистре, данные — во временном файле `spool`) берутся уже сжатыми (LZ4), остальные копируются
+/// как были, байт в байт, вместе со сжатием и словарём. Новые файлы добавляются в конец.
+/// Большие архивы не грузятся в память целиком. Возвращает (всего файлов, заменено).
 pub fn rebuild(src: &Archive, replace: &std::collections::HashMap<String, Spooled>, spool: &Spool, out: &Path) -> Result<(usize, usize), String> {
 	let esize = src.esize;
 	let mut toc = src.toc.clone();
@@ -353,6 +402,11 @@ pub fn rebuild(src: &Archive, replace: &std::collections::HashMap<String, Spoole
 	Ok((n, replaced))
 }
 
+/// Writes the rebuilt archive into a temporary file. The source archive is closed before returning, so the temporary
+/// file can then be renamed (Windows doesn't allow replacing an open file).
+///
+/// Запись пересобранного архива во временный файл. Исходный архив закрывается до выхода,
+/// чтобы потом можно было переименовать временный файл (Windows не даёт заменить открытый файл).
 fn write_rebuilt(src: &Archive, head: &[u8], toc: &[u8], new_blocks: &[Option<Spooled>], spool: &Spool, tmp: &Path) -> Result<(), String> {
 	use std::io::{Read, Seek, SeekFrom, Write};
 	let esize = src.esize;

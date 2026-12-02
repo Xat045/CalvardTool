@@ -221,6 +221,8 @@ CalvardCompare <English folder> <Russian folder> <word>
 
 You need Windows, [Rust](https://rustup.rs) and Visual Studio Build Tools with a Windows SDK. The toolchain version is set in `rust-toolchain.toml`.
 
+The source code has comments in English and Russian that explain what each part does.
+
 ```
 cargo build --release -p calvard-tool
 ```

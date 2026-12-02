@@ -1,4 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+//! CalvardTool: decompiles and builds the files of The Legend of Heroes: Trails through Daybreak, Daybreak II, Trails beyond the Horizon.
+//!
+//! CalvardTool — декомпиляция и сборка файлов The Legend of Heroes: Trails through Daybreak, Daybreak II, Trails beyond the Horizon.
+
 #[allow(unused_imports)]
 use calvard_tool::{leprintln, lformat, lprintln};
 #[allow(unused_imports)]

@@ -1,3 +1,11 @@
+//! Which game: Trails through Daybreak (Kuro no Kiseki), Daybreak II (Kuro no Kiseki II)
+//! or Trails beyond the Horizon (Kai no Kiseki). They share the engine and formats (.p3a, #TBL, #scp);
+//! they differ in folders (script_en / script_eng) and in the table fields.
+//!
+//! Какая игра: Trails through Daybreak (Kuro no Kiseki), Daybreak II (Kuro no Kiseki II)
+//! или Trails beyond the Horizon (Kai no Kiseki). Движок и форматы у них общие
+//! (.p3a, #TBL, #scp); отличаются папки (script_en / script_eng) и наборы полей в таблицах.
+
 #[allow(unused_imports)]
 use crate::{leprintln, lformat, lprintln};
 #[allow(unused_imports)]
@@ -22,6 +30,9 @@ impl Game {
 			Game::Horizon => "Trails beyond the Horizon",
 		}
 	}
+	/// Game tag in the KuroTools table schemas.
+	///
+	/// Метка игры в схемах таблиц KuroTools.
 	pub fn schema_tag(self) -> &'static str {
 		match self {
 			Game::Daybreak => "Kuro1",
@@ -57,6 +68,11 @@ pub fn current() -> Game {
 	Game::from_code(CURRENT.load(Ordering::Relaxed))
 }
 
+/// Detects the game from a folder: kuro.exe / kuro2.exe / kai.exe, the script_en / script_eng archives, and for a
+/// project folder the saved mark or the script_en / script_eng folders.
+///
+/// Определить игру по папке: kuro.exe / kuro2.exe / kai.exe, архивы script_en / script_eng,
+/// а для папки проекта — по сохранённой отметке или по папкам script_en / script_eng.
 pub fn detect(dir: &Path) -> Option<Game> {
 	let mut d = Some(dir);
 	for _ in 0..3 {
@@ -116,6 +132,9 @@ fn detect_here(p: &Path) -> Option<Game> {
 	None
 }
 
+/// Whether there is a folder `name` at most `depth` levels down (folders only; service ones starting with "_" or "." are skipped).
+///
+/// Есть ли папка `name` не глубже `depth` уровней (только папки; служебные «_…» и «.…» пропускаются).
 fn find_dir(p: &Path, name: &str, depth: usize) -> bool {
 	let Ok(rd) = std::fs::read_dir(p) else { return false };
 	for e in rd.flatten() {
@@ -133,11 +152,17 @@ fn find_dir(p: &Path, name: &str, depth: usize) -> bool {
 	false
 }
 
+/// Game mark file in a folder: .kiseki_game.txt (older projects: .kai_game.txt).
+///
+/// Файл отметки игры в папке: .kiseki_game.txt, у старых проектов — .kai_game.txt.
 pub fn marker(dir: &Path) -> std::path::PathBuf {
 	let new = dir.join(".kiseki_game.txt");
 	if new.is_file() { new } else { dir.join(".kai_game.txt") }
 }
 
+/// Remembers the game in the project folder.
+///
+/// Запомнить игру в папке проекта.
 pub fn remember(proj: &Path, g: Game) {
 	let _ = std::fs::write(proj.join(".kiseki_game.txt"), g.key());
 	let _ = std::fs::remove_file(proj.join(".kai_game.txt"));
