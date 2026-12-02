@@ -14,6 +14,7 @@ pub trait Sink: Sync {
 	fn progress(&self, done: usize, total: usize);
 	fn cancelled(&self) -> bool { false }
 	fn current(&self, _name: &str) {}
+	fn file_time(&self, _name: &str, _d: std::time::Duration) {}
 }
 
 fn wildcard(pat: &[char], s: &[char]) -> bool {
@@ -162,6 +163,17 @@ pub struct Summary {
 	pub warnings: usize,
 	pub same: usize,
 	pub check: Vec<String>,
+}
+
+fn loose_key(lrel: &str) -> Option<String> {
+	let parts: Vec<&str> = lrel.split('/').collect();
+	(0..parts.len()).map(|k| parts[k..].join("/")).find(|sub| kind_of(sub).is_some())
+}
+
+fn other_loose(lrel: &str) -> bool {
+	let ext = lrel.rsplit_once('.').map_or("", |x| x.1);
+	!matches!(ext, "exe" | "dll" | "ini" | "log" | "url" | "bat" | "cmd" | "txt" | "md" | "pdf" | "vdf" | "bak" | "lnk" | "zip" | "7z" | "rar")
+		&& !lrel.split('/').any(|s| s.starts_with('.') || s.starts_with('_'))
 }
 
 fn kind_of(vpath: &str) -> Option<Kind> {
@@ -415,11 +427,10 @@ fn index_game3(o: &Options, sink: &dyn Sink) -> (BTreeMap<String, Src>, BTreeMap
 				}
 				Err(e) => sink.log(&format!("⚠ {e}")),
 			}
-		} else if kind_of(&lrel).is_some() {
+		} else if let Some(key) = loose_key(&lrel) {
+			loose.insert(key, Src::Loose(f));
+		} else if other_loose(&lrel) {
 			loose.insert(lrel, Src::Loose(f));
-		} else if let Some(pos) = lrel.find("/multilanguage/") {
-			let v = lrel[pos + 1..].to_string();
-			if kind_of(&v).is_some() { loose.insert(v, Src::Loose(f)); }
 		}
 	}
 	sink.log(&lformat!("  архивов .p3a: {archives}{}", "  .p3a archives: {archives}{}", if o.use_mods { tr(" (включая папку mods)", " (including the mods folder)") } else { "" }));
@@ -543,7 +554,9 @@ fn run_parallel<T: Sync>(tasks: &[T], name: impl Fn(&T) -> String + Sync, sink: 
 				let i = next.fetch_add(1, Ordering::SeqCst);
 				let Some(t) = tasks.get(i) else { break };
 				sink.current(&name(t));
+				let t0 = std::time::Instant::now();
 				let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(t))).unwrap_or_else(|_| Outcome::Fail(tr("внутренняя ошибка программы", "internal program error").into()));
+				sink.file_time(&name(t), t0.elapsed());
 				{
 					let mut sm = summary.lock().unwrap();
 					let n = name(t);
@@ -631,7 +644,7 @@ pub fn log_check(sink: &dyn Sink, found: &[String]) {
 	sink.log(tr("  Исправьте их (подробно — во вкладке «Проверки» Сверки) или соберите всё равно.", "  Fix them (details are in the Checks tab of CalvardCompare) or build anyway."));
 }
 
-pub fn decompile(o: &Options, sink: &dyn Sink) -> Summary {
+fn decompile_run(o: &Options, sink: &dyn Sink) -> Summary {
 	if !o.sources.is_empty() || !uses_sections(&o.proj_dir) {
 		return decompile_one(o, sink);
 	}
@@ -969,7 +982,7 @@ fn english_originals(o: &Options, shadow: &BTreeMap<String, Src>, sink: &dyn Sin
 	}
 }
 
-pub fn compile(o: &Options, sink: &dyn Sink) -> Summary {
+fn compile_run(o: &Options, sink: &dyn Sink) -> Summary {
 	if !uses_sections(&o.proj_dir) {
 		return compile_one(o, sink);
 	}
@@ -1425,7 +1438,7 @@ fn walk_all(dir: &Path, out: &mut Vec<PathBuf>) {
 	}
 }
 
-pub fn extract(o: &Options, sink: &dyn Sink) -> Summary {
+fn extract_run(o: &Options, sink: &dyn Sink) -> Summary {
 	migrate_service_names(&o.proj_dir);
 	if !o.game_dir.is_dir() {
 		sink.log(&lformat!("Папка игры не найдена: {}", "Game folder not found: {}", o.game_dir.display()));
@@ -1796,9 +1809,82 @@ fn scan_project_one(proj: &Path) -> Vec<ProjItem> {
 	map.into_values().collect()
 }
 
+struct Recorder<'a> {
+	inner: &'a dyn Sink,
+	lines: std::sync::Mutex<Vec<String>>,
+	times: std::sync::Mutex<Vec<(String, std::time::Duration)>>,
+}
+
+impl Sink for Recorder<'_> {
+	fn log(&self, s: &str) {
+		self.lines.lock().unwrap().push(s.to_string());
+		self.inner.log(s)
+	}
+	fn progress(&self, done: usize, total: usize) {
+		self.inner.progress(done, total)
+	}
+	fn cancelled(&self) -> bool {
+		self.inner.cancelled()
+	}
+	fn current(&self, name: &str) {
+		self.inner.current(name)
+	}
+	fn file_time(&self, name: &str, d: std::time::Duration) {
+		self.times.lock().unwrap().push((name.to_string(), d));
+		self.inner.file_time(name, d)
+	}
+}
+
+fn with_run_log(action: &str, sink: &dyn Sink, run: impl FnOnce(&dyn Sink) -> Summary) -> Summary {
+	let rec = Recorder { inner: sink, lines: std::sync::Mutex::new(Vec::new()), times: std::sync::Mutex::new(Vec::new()) };
+	let started = std::time::Instant::now();
+	let s = run(&rec);
+	let lines = rec.lines.into_inner().unwrap_or_default();
+	let times = rec.times.into_inner().unwrap_or_default();
+	let _ = crate::error_log::append_run("CalvardTool", action, super::game::current().name(), &lines, &times, started.elapsed());
+	s
+}
+
+fn drop_empty_sections(proj: &Path) {
+	for s in SECTIONS {
+		let _ = std::fs::remove_dir(proj.join(s));
+	}
+}
+
+pub fn decompile(o: &Options, sink: &dyn Sink) -> Summary {
+	let r = with_run_log(tr("разборка", "decompile"), sink, |s| decompile_run(o, s));
+	drop_empty_sections(&o.proj_dir);
+	r
+}
+
+pub fn compile(o: &Options, sink: &dyn Sink) -> Summary {
+	with_run_log(tr("сборка", "build"), sink, |s| compile_run(o, s))
+}
+
+pub fn extract(o: &Options, sink: &dyn Sink) -> Summary {
+	let r = with_run_log(tr("извлечение", "extract"), sink, |s| extract_run(o, s));
+	drop_empty_sections(&o.proj_dir);
+	r
+}
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn empty_sections_removed() {
+		let proj = std::env::temp_dir().join(format!("empty_sections_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&proj);
+		for s in SECTIONS {
+			std::fs::create_dir_all(proj.join(s)).unwrap();
+		}
+		std::fs::write(proj.join(SECTIONS[0]).join("a.txt"), "x").unwrap();
+		std::fs::create_dir_all(proj.join(SECTIONS[2]).join("script_en")).unwrap();
+		drop_empty_sections(&proj);
+		let left: Vec<&str> = SECTIONS.iter().copied().filter(|s| proj.join(s).is_dir()).collect();
+		assert_eq!(left, vec![SECTIONS[0], SECTIONS[2]]);
+		assert!(uses_sections(&proj));
+		let _ = std::fs::remove_dir_all(&proj);
+	}
 
 	#[test]
 	fn section_projects_layout() {

@@ -354,6 +354,7 @@ dependencies = [
 name = "calvard-tool"
 version = "1.0.0"
 dependencies = [
+ "arboard",
  "block_compression",
  "calamine",
  "calmare",

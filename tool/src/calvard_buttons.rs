@@ -200,6 +200,7 @@ pub struct Buttons {
 
 	pub kai_items: HashMap<u32, u32>,
 	pub kai_skills: HashMap<u32, u32>,
+	pub kai_ids: HashMap<(u8, u32), u32>,
 	pub kai_skill_rank: HashMap<u32, Vec<u32>>,
 	pub kai_item_tail: HashMap<u32, Vec<u32>>,
 	pub kai_ranges: HashMap<u32, u32>,
@@ -227,7 +228,7 @@ pub fn icons_root() -> PathBuf {
 
 impl Buttons {
 	pub fn new(on: bool, device: usize, game_dir: String) -> Buttons {
-		let mut b = Buttons { on, device: device.min(devices_list().len() - 1), game_dir, pad: BTreeMap::new(), kb: BTreeMap::new(), icons: None, prompts: None, kai_items: HashMap::new(), kai_skills: HashMap::new(), kai_skill_rank: HashMap::new(), kai_item_tail: HashMap::new(), kai_ranges: HashMap::new(), kai_help: HashMap::new(), kai_items_from: None, loaded_from: String::new(), cache: HashMap::new(), aspects: Default::default(), nonempty: Default::default(), status: String::new() };
+		let mut b = Buttons { on, device: device.min(devices_list().len() - 1), game_dir, pad: BTreeMap::new(), kb: BTreeMap::new(), icons: None, prompts: None, kai_items: HashMap::new(), kai_skills: HashMap::new(), kai_ids: HashMap::new(), kai_skill_rank: HashMap::new(), kai_item_tail: HashMap::new(), kai_ranges: HashMap::new(), kai_help: HashMap::new(), kai_items_from: None, loaded_from: String::new(), cache: HashMap::new(), aspects: Default::default(), nonempty: Default::default(), status: String::new() };
 		b.read_map();
 		b
 	}
@@ -293,7 +294,7 @@ impl Buttons {
 		let no_icons = lformat!("Нет файла «{}» рядом с программой — распакуйте архив Сверки целиком.", "The file '{}' is not next to the program: unpack the whole CalvardCompare archive.", pack::FILE);
 
 		let file = |name: &str| -> Option<image::RgbaImage> {
-			let b = if in_pack { pack::get(name)?.to_vec() } else { std::fs::read(icons_root().join(name)).ok()? };
+			let b = if in_pack { pack::get(name)? } else { std::fs::read(icons_root().join(name)).ok()? };
 			image::load_from_memory(&b).ok().map(|i| i.to_rgba8())
 		};
 		self.icons = file(&format!("{dir}/icons.png"));
@@ -318,9 +319,11 @@ impl Buttons {
 					}
 					if let Ok(b) = std::fs::read(&p) {
 						self.kai_items = parse_kai_t_item(&b);
+						self.kai_ids = parse_tbl_ids(&b, "ItemTableData").into_iter().map(|(id, k)| ((0, id), k)).collect();
 						self.kai_item_tail = parse_kai_item_tail(&b);
 						if let Ok(sk) = std::fs::read(p.with_file_name("t_skill.tbl")) {
 							self.kai_skills = parse_kai_t_skill(&sk);
+							self.kai_ids.extend(parse_tbl_ids(&sk, "SkillParam").into_iter().map(|(id, k)| ((1, id), k)));
 							self.kai_skill_rank = parse_kai_skill_rank(&sk);
 						}
 						if let Ok(ih) = std::fs::read(p.with_file_name("t_itemhelp.tbl")) {
@@ -650,6 +653,27 @@ pub fn parse_kai_t_item(d: &[u8]) -> HashMap<u32, u32> {
 				}
 			};
 			m.insert(k as u32, cell);
+		}
+	}
+	m
+}
+
+pub fn parse_tbl_ids(d: &[u8], section: &str) -> HashMap<u32, u32> {
+	let mut m = HashMap::new();
+	let u32at = |o: usize| d.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize);
+	if d.get(0..4) != Some(b"#TBL") {
+		return m;
+	}
+	for i in 0..u32at(4).unwrap_or(0) {
+		let h = 8 + i * 80;
+		let Some(name) = d.get(h..h + 64) else { break };
+		if name.split(|&c| c == 0).next() != Some(section.as_bytes()) {
+			continue;
+		}
+		let (Some(off), Some(sz), Some(cnt)) = (u32at(h + 68), u32at(h + 72), u32at(h + 76)) else { break };
+		for k in 0..cnt {
+			let Some(x) = d.get(off + k * sz..off + k * sz + 2) else { break };
+			m.entry(u16::from_le_bytes([x[0], x[1]]) as u32).or_insert(k as u32);
 		}
 	}
 	m

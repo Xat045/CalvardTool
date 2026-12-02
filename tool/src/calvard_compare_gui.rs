@@ -77,7 +77,7 @@ fn cal_tables(dir: &'static str) -> &'static CalTables {
 	static T: std::sync::OnceLock<std::sync::Mutex<HashMap<&'static str, &'static CalTables>>> = std::sync::OnceLock::new();
 	let mut m = T.get_or_init(Default::default).lock().unwrap();
 	m.entry(dir).or_insert_with(|| {
-		let text = |f: &str| crate::calvard_buttons::pack::get(&format!("{dir}/{f}")).map(|b| String::from_utf8_lossy(b).to_string()).unwrap_or_default();
+		let text = |f: &str| crate::calvard_buttons::pack::get(&format!("{dir}/{f}")).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
 		let mut names = HashMap::new();
 		let mut model_id = HashMap::new();
 		for l in text("names.tsv").lines() {
@@ -213,6 +213,7 @@ pub struct App {
 	check_menu: Option<(usize, Pos2)>,
 	flash: Option<(String, Instant)>,
 	dialog: Dialog<()>,
+	one_side: bool,
 	col_mixed: [bool; 2],
 	col_lang: [&'static str; 2],
 	scroll_top: bool,
@@ -237,6 +238,7 @@ pub struct App {
 	btn_open: bool,
 	btn_sel: Option<u32>,
 	btn_codes: Option<std::collections::BTreeMap<u32, (usize, String)>>,
+	code_names: std::collections::HashMap<(u8, u32), usize>,
 }
 
 impl App {
@@ -303,6 +305,7 @@ impl App {
 			check_menu: None,
 			flash: None,
 			dialog: Dialog::None,
+			one_side: false,
 			col_mixed: [false; 2],
 			col_lang: ["", ""],
 			scroll_top: false,
@@ -326,6 +329,7 @@ impl App {
 			btn_open: false,
 			btn_sel: None,
 			btn_codes: None,
+			code_names: Default::default(),
 			settings: st,
 		};
 		let dp = app.settings.get_or("dict", "").to_string();
@@ -341,7 +345,6 @@ impl App {
 		if let Some(o) = app.settings.get("last_checks_scroll").and_then(|v| v.parse::<f32>().ok()) {
 			app.bar_set.insert("items", o);
 		}
-		app.restore_file = app.settings.get("last_file").filter(|s| !s.is_empty()).map(|s| s.to_string());
 		app.restore_row = app.settings.get("last_row").and_then(|v| {
 			let mut it = v.splitn(3, '|');
 			Some((it.next()? == "sel", it.next()?.to_string(), it.next()?.to_string()))
@@ -417,7 +420,20 @@ impl App {
 			return;
 		}
 		let (mut en, mut ru) = (self.en_dir(), self.ru_dir());
-		let (en_empty, ru_empty) = (self.en.trim().is_empty(), self.ru.trim().is_empty());
+		let (mut en_empty, mut ru_empty) = (self.en.trim().is_empty(), self.ru.trim().is_empty());
+		if std::mem::take(&mut self.one_side) {
+			en_empty |= !en.is_dir();
+			ru_empty |= !ru.is_dir();
+		} else if en.is_dir() != ru.is_dir() && !en_empty && !ru_empty {
+			let (gone, have) = if en.is_dir() { (self.ru.trim(), self.en.trim()) } else { (self.en.trim(), self.ru.trim()) };
+			let msg = if en.is_dir() {
+				lformat!("Папка справа не найдена:\n{gone}\n\nДиск отключён или папки больше нет. Загрузить только левую папку?\n{have}", "The right folder was not found:\n{gone}\n\nThe drive is disconnected or the folder is gone. Load only the left folder?\n{have}")
+			} else {
+				lformat!("Папка слева не найдена:\n{gone}\n\nДиск отключён или папки больше нет. Загрузить только правую папку?\n{have}", "The left folder was not found:\n{gone}\n\nThe drive is disconnected or the folder is gone. Load only the right folder?\n{have}")
+			};
+			self.dialog = Dialog::Ask(msg, ());
+			return;
+		}
 		if (en.is_dir() && ru_empty) || (ru.is_dir() && en_empty) {
 			let none = cache_dir().join("_empty");
 			let _ = std::fs::create_dir_all(&none);
@@ -509,8 +525,27 @@ impl App {
 		};
 		{
 			let en = self.en_path();
-			let places: Vec<PathBuf> = [Some(en.clone()), en.parent().map(|p| p.to_path_buf()), en.parent().and_then(|p| p.parent()).map(|p| p.to_path_buf())].into_iter().flatten().collect();
+			let mut places: Vec<PathBuf> = [Some(en.clone()), en.parent().map(|p| p.to_path_buf()), en.parent().and_then(|p| p.parent()).map(|p| p.to_path_buf())].into_iter().flatten().collect();
+			if let Some(x) = d.pairs.iter().find(|x| x.file.rsplit('/').next().is_some_and(|f| f.starts_with("t_item."))).and_then(|x| x.en.as_ref()) {
+				places.extend(x.path.ancestors().skip(1).take(4).map(|p| p.to_path_buf()));
+			}
 			self.btn.load_kai_items(&places);
+		}
+		self.code_names.clear();
+		{
+			let mut by_ord: std::collections::HashMap<(u8, u32), usize> = Default::default();
+			for (i, pr) in d.pairs.iter().enumerate() {
+				let f = pr.file.rsplit('/').next().unwrap_or("");
+				let (kind, pre) = if f.starts_with("t_item.") { (0u8, "ItemTableData#") } else if f.starts_with("t_skill.") { (1, "SkillParam#") } else { continue };
+				if let Some(o) = pr.id.strip_prefix(pre).and_then(|r| r.strip_suffix(".name")).and_then(|k| k.parse::<u32>().ok()) {
+					by_ord.insert((kind, o), i);
+				}
+			}
+			for (&(kind, id), &o) in &self.btn.kai_ids {
+				if let Some(&i) = by_ord.get(&(kind, o)) {
+					self.code_names.insert((kind, id), i);
+				}
+			}
 		}
 		self.data = Some(d);
 		self.report = Some(report);
@@ -586,7 +621,11 @@ impl App {
 		compare::CASE.store(self.case, Ordering::Relaxed);
 		let q = self.search.trim().to_string();
 		self.query = q.clone();
-		self.file_sel = 0;
+		let in_file = self.file_sel;
+		if in_file > 0 && q.is_empty() && self.loading.is_none() {
+			self.show_file();
+			return;
+		}
 		self.inline = None;
 		if self.loading.is_some() {
 			self.search_pending = true;
@@ -610,6 +649,12 @@ impl App {
 		}
 		let d = self.data.as_ref().unwrap();
 		let (mut all, mut total) = compare::search(d, &q, 0, self.whole, usize::MAX);
+		if in_file > 0
+			&& let Some(&(fa, fb)) = d.files.values().nth(in_file - 1)
+		{
+			all.retain(|&i| (fa..fb).contains(&i));
+			total = all.len();
+		}
 		let who_name = who.and_then(|id| self.chars.list.iter().find(|r| r.id == id)).map(|r| format!("{}: ", r.name)).unwrap_or_default();
 		if let Some(id) = who {
 			let ids = self.char_ids(id);
@@ -748,14 +793,46 @@ impl App {
 			let z = self.zoom;
 			let fmt = |bg: Color32, color: Color32| egui::TextFormat { font_id: f_body(14.0 * z), color, background: bg, line_height: Some(20.3 * z), ..Default::default() };
 			match side {
-				None => job.append(tr("— нет —", "- none -"), 0.0, fmt(Color32::TRANSPARENT, p.muted)),
+				None => job.append(tr("— пусто —", "— empty —"), 0.0, fmt(Color32::TRANSPARENT, p.muted)),
 				Some(s) if pair.service && compare::identifier(&s.text) => {
 					job.append(tr("—НЕ ТРОГАТЬ— ", "-DO NOT TOUCH- "), 0.0, egui::TextFormat { font_id: f_semi(13.0 * z), color: p.warn, line_height: Some(20.3 * z), ..Default::default() });
 					job.append(s.text.trim(), 0.0, fmt(Color32::TRANSPARENT, p.muted));
 				}
 				Some(s) => {
-					let with_icons = icons_on && crate::calvard_buttons::has_codes(&s.text);
-					let mut text = if with_icons { compare::clean(&crate::calvard_buttons::mark_codes(&s.text), true) } else { compare::clean(&s.text, true) };
+					let ru_side = std::ptr::eq(side, &pair.ru);
+					let named = {
+						let mut out = String::with_capacity(s.text.len());
+						let mut rest = s.text.as_str();
+						while let Some(pp) = rest.find('{') {
+							out.push_str(&rest[..pp]);
+							let r = &rest[pp..];
+							let mut done = false;
+							for (code, kind, lab) in [("{17}{", 0u8, tr("предмет", "item")), ("{21}{", 1u8, tr("ремесло", "craft"))] {
+								if let Some(a) = r.strip_prefix(code)
+									&& let Some(e) = a.find('}')
+									&& let Ok(id) = a[..e].parse::<u32>() {
+										let nm = self.code_names.get(&(kind, id)).and_then(|&k| {
+											let pr = &d.pairs[k];
+											(if ru_side { pr.ru.as_ref().or(pr.en.as_ref()) } else { pr.en.as_ref() }).map(|x| compare::clean(&x.text, false))
+										}).filter(|x| !x.is_empty()).unwrap_or_else(|| format!("{lab} {id}"));
+										out.push('\u{FDD0}');
+										out.push_str(&nm);
+										out.push('\u{FDD1}');
+										rest = &a[e + 1..];
+										done = true;
+										break;
+									}
+							}
+							if !done {
+								out.push('{');
+								rest = &r[1..];
+							}
+						}
+						out.push_str(rest);
+						out
+					};
+					let with_icons = crate::calvard_buttons::has_codes(&named);
+					let mut text = if with_icons { compare::clean(&crate::calvard_buttons::mark_codes(&named), true) } else { compare::clean(&named, true) };
 					if let Some(c) = rec.and_then(|c| char::from_u32(crate::calvard_buttons::SENT0 + c)) {
 						text = format!("{c} {text}");
 					}
@@ -764,6 +841,21 @@ impl App {
 						if !t.is_empty() {
 							text = format!("{text} {t}");
 						}
+					}
+					let mut dim: Vec<bool> = Vec::new();
+					{
+						let (mut on, mut plain) = (false, String::with_capacity(text.len()));
+						for c in text.chars() {
+							match c {
+								'\u{FDD0}' => on = true,
+								'\u{FDD1}' => on = false,
+								_ => {
+									plain.push(c);
+									dim.push(on);
+								}
+							}
+						}
+						text = plain;
 					}
 					let chars: Vec<char> = text.chars().collect();
 					let mut mark = vec![0u8; chars.len()];
@@ -782,7 +874,7 @@ impl App {
 					while k < chars.len() {
 						let m = mark[k];
 						let mut e = k;
-						while e < chars.len() && mark[e] == m {
+						while e < chars.len() && mark[e] == m && dim[e] == dim[k] {
 							e += 1;
 						}
 						let bg = match m {
@@ -799,11 +891,11 @@ impl App {
 							if b > a {
 								let seg: String = chars[a..b].iter().collect();
 								out_n += b - a;
-								job.append(&seg, 0.0, fmt(bg, p.text));
+								job.append(&seg, 0.0, fmt(bg, if dim[k] { p.accent } else { p.text }));
 							}
 							if b < e {
 								let n = crate::calvard_buttons::code_of(chars[b]).unwrap_or(0);
-								if self.btn.drawable(n) {
+								if icons_on && self.btn.drawable(n) {
 									let asp = self.btn.aspect(n).clamp(0.6, 3.5);
 									job.append("\u{2003}", 2.0, egui::TextFormat { font_id: f_body(21.0 * asp * z), color: Color32::TRANSPARENT, background: bg, line_height: Some(20.3 * z), ..Default::default() });
 									icons.push((out_n, 1, n));
@@ -835,7 +927,7 @@ impl App {
 		};
 		let mut h = en.size().y.max(ru.size().y).max(34.0) + 18.0;
 		if self.row_face(i).is_some() {
-			h = h.max(FACE + 4.0);
+			h = h.max(FACE + 10.0);
 		}
 		if self.row_voice(i).is_some() {
 			h = h.max(64.0);
@@ -903,7 +995,7 @@ impl App {
 		if let Some(t) = self.face_tex.get(&(game, code)) {
 			return t.clone();
 		}
-		let atlas = self.atlas.entry(game).or_insert_with(|| crate::calvard_buttons::pack::get(&format!("{game}/portraits.png")).and_then(|b| image::load_from_memory(b).ok()).map(|i| i.to_rgba8()));
+		let atlas = self.atlas.entry(game).or_insert_with(|| crate::calvard_buttons::pack::get(&format!("{game}/portraits.png")).and_then(|b| image::load_from_memory(&b).ok()).map(|i| i.to_rgba8()));
 		let img = atlas.as_ref().and_then(|a| {
 			let (x, y) = ((code % CELL_COLS) * CELL, (code / CELL_COLS) * CELL);
 			(x + CELL <= a.width() && y + CELL <= a.height()).then(|| image::imageops::crop_imm(a, x, y, CELL, CELL).to_image())
@@ -1114,7 +1206,7 @@ impl App {
 			let pr = prog.unwrap_or(if self.data.is_some() { 1.0 } else { 0.0 });
 			if pr > 0.0 {
 				let bar = Rect::from_min_size(Pos2::new(rect.min.x, rect.max.y - 3.0), Vec2::new(rect.width() * pr.clamp(0.0, 1.0), 3.0));
-				ui.painter().with_clip_rect(rect).rect_filled(bar, egui::CornerRadius { nw: 0, ne: 0, sw: 8, se: if pr > 0.98 { 8 } else { 0 } }, p.ok_strong);
+				ui.painter().with_clip_rect(bar).rect_filled(rect, 8, p.ok_strong);
 			}
 		}
 	}
@@ -1145,6 +1237,12 @@ impl App {
 		let right = Rect::from_min_max(Pos2::new(x, bar.min.y), Pos2::new(bar.max.x - 22.0, bar.max.y));
 		let mut r = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)));
 		r.spacing_mut().item_spacing.x = 8.0;
+		if theme_button(&mut r, &p, 30.0).clicked() {
+			self.pal = Pal::get(!self.pal.dark);
+			apply_visuals(ctx, &self.pal);
+			self.save_settings();
+			self.reset_layouts();
+		}
 		if small_button(&mut r, &p, tr("О программе", "About"), Some("info"), 30.0, true, p.text).clicked() {
 			let st = "CalvardCompare.ini";
 			self.dialog = Dialog::Info(lformat!("{name} {ver}\nДата сборки: {}\nИгры: {}\n\nНастройки: {}\nПапка программы: {}", "{name} {ver}\nBuild date: {}\nGames: {}\n\nSettings: {}\nProgram folder: {}",
@@ -1161,12 +1259,6 @@ impl App {
 		}
 		if small_button(&mut r, &p, if ui_en() { "RU" } else { "EN" }, Some("languages"), 30.0, true, p.text).on_hover_text(tr("Switch to English", "Переключить на русский")).clicked() {
 			UI_EN.store(!ui_en(), std::sync::atomic::Ordering::Relaxed);
-			self.save_settings();
-			self.reset_layouts();
-		}
-		if theme_button(&mut r, &p, 30.0).clicked() {
-			self.pal = Pal::get(!self.pal.dark);
-			apply_visuals(ctx, &self.pal);
 			self.save_settings();
 			self.reset_layouts();
 		}
@@ -1196,6 +1288,7 @@ impl App {
 			.desired_width(trect.width())
 			.margin(egui::Margin::ZERO);
 		let resp = c.add(te);
+		text_menu(&resp, egui::Id::new("search_field"), &mut self.search, true);
 		crate::extra::watch(ui.ctx(), &mut self.search);
 		let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
 		let mut r = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(srect.max.x + 12.0, y), Vec2::new(fbtn, h))));
@@ -1245,7 +1338,7 @@ impl App {
 		r.spacing_mut().item_spacing.x = 10.0;
 		let _ = ctx;
 		let bl = if self.btn.on { lformat!("Значки: {}", "Icons: {}", crate::calvard_buttons::devices()[self.btn.device]) } else { tr("Значки кнопок: выкл", "Button icons: off").to_string() };
-		if small_button(&mut r, &p, &bl, Some("gamepad"), 30.0, true, if self.btn.on { p.accent_strong } else { p.text }).on_hover_text(tr("Значки предметов и кнопок вместо кодов <I…> в русском тексте", "Item and button icons instead of <I…> codes in the Russian text")).clicked() {
+		if small_button(&mut r, &p, &bl, Some("gamepad"), 30.0, true, if self.btn.on { p.accent_strong } else { p.text }).on_hover_text(tr("Значки предметов и кнопок вместо кодов <I…> в тексте", "Item and button icons instead of <I…> codes in the text")).clicked() {
 			self.btn_open = true;
 		}
 		{
@@ -1258,25 +1351,13 @@ impl App {
 			}
 		}
 		r.add_space(12.0);
-		let cw = (w * 0.22).clamp(200.0, 380.0).min((r.available_width() - left_used - 12.0).max(140.0));
-		self.file_items[0] = tr("(все найденные — через поиск)", "(all found, use search)").to_string();
-		let old = self.file_sel;
-		if combo(&mut r, &p, "file", &self.file_items.clone(), &mut self.file_sel, cw, 30.0, 7, f_body(13.0)) && old != self.file_sel {
-			if self.file_sel == 0 {
-				if !self.query.is_empty() {
-					self.do_search();
-				} else {
-					self.rows.clear();
-					self.searched = false;
-					self.reset_layouts();
-				}
-			} else {
-				self.show_file();
-			}
+		let files: Vec<(String, usize)> = self.data.as_ref().map(|d| d.files.iter().map(|(k, (a, b))| (k.clone(), b - a)).collect()).unwrap_or_default();
+		let cw = (w * 0.22).clamp(220.0, 380.0).min((r.available_width() - left_used - 60.0).max(160.0));
+		if file_picker(&mut r, &p, "file", &files, &mut self.file_sel, cw, 30.0) {
+			self.show_file();
 		}
-		let lw = r.fonts(|f| f.layout_no_wrap(tr("Файл целиком", "Whole file").into(), f_body(13.0), p.muted).size().x);
-		if r.available_width() - left_used >= lw + 6.0 {
-			r.label(egui::RichText::new(tr("Файл целиком", "Whole file")).font(f_body(13.0)).color(p.muted));
+		if r.available_width() - left_used >= 40.0 {
+			r.label(egui::RichText::new(tr("Файл", "File")).font(f_body(13.0)).color(p.muted));
 		}
 	}
 
@@ -1343,10 +1424,9 @@ impl App {
 		}
 	}
 
-	fn auto_cursor(&self, ctx: &egui::Context, v: f32) {
-		if self.auto_anchor.is_some() {
-			ctx.set_cursor_icon(if v > 0.0 { egui::CursorIcon::ResizeSouth } else if v < 0.0 { egui::CursorIcon::ResizeNorth } else { egui::CursorIcon::ResizeVertical });
-			ctx.request_repaint();
+	fn auto_cursor(&self, ctx: &egui::Context, _v: f32) {
+		if let Some(a) = self.auto_anchor {
+			autoscroll_marks(ctx, a, 10.0);
 		}
 	}
 
@@ -1497,6 +1577,12 @@ impl App {
 		}
 		let heights: Vec<f32> = self.layouts.iter().map(|l| l.as_ref().map(|l| l.h).unwrap_or(est)).collect();
 		let total_h: f32 = heights.iter().sum();
+		let line_x = if total_h <= body.height() {
+			child.set_clip_rect(body.intersect(ui.clip_rect()));
+			body.max.x
+		} else {
+			rows_rect.max.x
+		};
 		let mut clicked: Option<(usize, usize, bool, bool)> = None;
 		let mut hover_pos = None;
 		let out = sa.show_viewport(&mut child, |ui, vp| {
@@ -1538,8 +1624,8 @@ impl App {
 					ui.painter().rect_filled(Rect::from_min_size(rr.min, Vec2::new(3.0, rr.height())), 0, p.accent);
 					hover_pos = Some(i);
 				}
-				let grid = Stroke::new(1.0, p.text.gamma_multiply(0.3));
-				ui.painter().line_segment([Pos2::new(rr.min.x, rr.max.y - 0.5), Pos2::new(rr.max.x, rr.max.y - 0.5)], grid);
+				let grid = Stroke::new(1.0_f32, p.text.gamma_multiply(0.3));
+				ui.painter().line_segment([Pos2::new(rr.min.x, rr.max.y - 0.5), Pos2::new(line_x, rr.max.y - 0.5)], grid);
 				for x in [rr.min.x + wfile, rr.min.x + wfile + wen] {
 					ui.painter().line_segment([Pos2::new(x, rr.min.y), Pos2::new(x, rr.max.y)], grid);
 				}
@@ -1550,7 +1636,7 @@ impl App {
 				let fx = rr.min.x + 12.0;
 				let face_w = if face.is_some() && wfile > FACE + 60.0 { FACE + 8.0 } else { 0.0 };
 				if let (Some(t), true) = (&face, face_w > 0.0) {
-					let r = Rect::from_min_size(Pos2::new(rr.min.x + wfile - 10.0 - FACE, rr.center().y - FACE / 2.0), Vec2::splat(FACE));
+					let r = Rect::from_min_size(Pos2::new(rr.min.x + wfile - 10.0 - FACE, (rr.center().y - 0.5 - FACE / 2.0).round()), Vec2::splat(FACE));
 					ui.painter().image(t.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
 					ui.painter().rect_stroke(r, 4, Stroke::new(1.0, p.text.gamma_multiply(0.35)), StrokeKind::Inside);
 				}
@@ -1567,10 +1653,10 @@ impl App {
 				let ex = rr.min.x + wfile + 12.0;
 				let rx = rr.min.x + wfile + wen + 12.0;
 				let en_clip = Rect::from_min_size(Pos2::new(ex - 2.0, rr.min.y), Vec2::new(wen - 20.0, rr.height())).intersect(ui.clip_rect());
-				ui.painter().with_clip_rect(en_clip).galley(Pos2::new(ex, rr.min.y + 9.0), lay.en.clone(), p.text);
+				ui.painter().with_clip_rect(en_clip).galley(Pos2::new(ex, rr.min.y + 6.0), lay.en.clone(), p.text);
 				let ru_clip = Rect::from_min_size(Pos2::new(rx - 2.0, rr.min.y), Vec2::new(wru - 20.0, rr.height())).intersect(ui.clip_rect());
-				ui.painter().with_clip_rect(ru_clip).galley(Pos2::new(rx, rr.min.y + 9.0), lay.ru.clone(), p.text);
-				for (g, list, origin_ru, ru_clip) in [(lay.en.clone(), lay.en_icons.clone(), Pos2::new(ex, rr.min.y + 9.0), en_clip), (lay.ru.clone(), lay.ru_icons.clone(), Pos2::new(rx, rr.min.y + 9.0), ru_clip)] {
+				ui.painter().with_clip_rect(ru_clip).galley(Pos2::new(rx, rr.min.y + 6.0), lay.ru.clone(), p.text);
+				for (g, list, origin_ru, ru_clip) in [(lay.en.clone(), lay.en_icons.clone(), Pos2::new(ex, rr.min.y + 6.0), en_clip), (lay.ru.clone(), lay.ru_icons.clone(), Pos2::new(rx, rr.min.y + 6.0), ru_clip)] {
 					for (ci, sl, n) in list {
 						let a = g.pos_from_ccursor(egui::text::CCursor::new(ci));
 						let b = g.pos_from_ccursor(egui::text::CCursor::new(ci + sl));
@@ -1650,6 +1736,7 @@ impl App {
 						ui.set_width(cell.width() - 16.0);
 						let mut t: &str = &il.text;
 						let resp = ui.add(egui::TextEdit::multiline(&mut t).id(egui::Id::new("inline_te")).frame(false).font(if il.col == 0 { f_mono(12.5) } else { f_body(14.0 * self.zoom) }).desired_width(cell.width() - 16.0).desired_rows(1).margin(egui::Margin::ZERO));
+						text_menu(&resp, egui::Id::new("inline_te"), &mut il.text.clone(), false);
 						if !resp.has_focus() && !ui.input(|i| i.pointer.any_click()) {
 							resp.request_focus();
 						}
@@ -1660,6 +1747,7 @@ impl App {
 				close = true;
 			}
 			if ctx.input(|i| i.pointer.any_pressed())
+				&& !ctx.memory(|m| m.any_popup_open())
 				&& let Some(pp) = pos
 					&& !area.response.rect.contains(pp) && clicked.map(|c| !c.2).unwrap_or(true) {
 						close = true;
@@ -1830,6 +1918,9 @@ impl App {
 				}
 			}
 		}
+		if !crate::calvard_buttons::icons_root().is_dir() {
+			data_warning(ctx, &p);
+		}
 		egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show(ctx, |ui| {
 			let full = ui.max_rect();
 			let x0 = full.min.x + 22.0;
@@ -1883,7 +1974,10 @@ impl App {
 		if self.btn_open {
 			self.buttons_window(ctx);
 		}
-		show_dialog(ctx, &p, tr("Сверка перевода", "Translation compare"), &mut self.dialog);
+		if show_dialog(ctx, &p, tr("Сверка перевода", "Translation compare"), &mut self.dialog).is_some() {
+			self.one_side = true;
+			self.start_load(ctx);
+		}
 		if self.loading.is_some() {
 			ctx.request_repaint_after(std::time::Duration::from_millis(100));
 		}
@@ -2011,7 +2105,7 @@ impl App {
 				}
 			}
 		}
-		let text = |f: &str| crate::calvard_buttons::pack::get(&format!("{dir}/{f}")).map(|b| String::from_utf8_lossy(b).to_string()).unwrap_or_default();
+		let text = |f: &str| crate::calvard_buttons::pack::get(&format!("{dir}/{f}")).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
 		let mut names: HashMap<u32, (String, String)> = HashMap::new();
 		for l in text("names.tsv").lines() {
 			let c: Vec<&str> = l.split('\t').collect();
@@ -2128,7 +2222,8 @@ impl App {
 		ui.painter().rect(sr, 8, p.bg, Stroke::new(1.0, p.div), StrokeKind::Inside);
 		let mut c = ui.new_child(egui::UiBuilder::new().max_rect(sr.shrink2(Vec2::new(10.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
 		let hint = tr("Имя, ID или chr0000_c15", "Name, ID or chr0000_c15");
-		c.add(egui::TextEdit::singleline(&mut self.chars.q).frame(false).font(f_body(13.0)).hint_text(egui::RichText::new(hint).color(p.muted)).desired_width(sr.width() - 20.0).margin(egui::Margin::ZERO));
+		let qr = c.add(egui::TextEdit::singleline(&mut self.chars.q).id(egui::Id::new("chars_q")).frame(false).font(f_body(13.0)).hint_text(egui::RichText::new(hint).color(p.muted)).desired_width(sr.width() - 20.0).margin(egui::Margin::ZERO));
+		text_menu(&qr, egui::Id::new("chars_q"), &mut self.chars.q, true);
 		let cr = Rect::from_min_size(Pos2::new(inner.min.x, sr.max.y + 6.0), Vec2::new(inner.width(), 22.0));
 		let mut cc = ui.new_child(egui::UiBuilder::new().max_rect(cr).layout(egui::Layout::left_to_right(egui::Align::Center)));
 		checkbox(&mut cc, &p, &mut self.chars.only_faces, tr("Только с портретом", "Only with a portrait"), 16.0, f_body(12.5));
@@ -2178,7 +2273,7 @@ impl App {
 					pick = Some(r.id);
 				}
 			}
-		});
+		}).middle_scroll(&lu);
 		if let Some(id) = pick {
 			self.chars_select(if self.chars.sel == Some(id) { None } else { Some(id) });
 		}
@@ -2451,7 +2546,7 @@ impl App {
 		let rows = self.visible_rows();
 		let checked = self.report.as_ref().map(|r| r.checked).unwrap_or(0);
 		let counts: Vec<usize> = (0..checks::cats().len()).map(|c| rows.iter().filter(|x| x.cat == c).count()).collect();
-		let sev_col = |s: u8| match s { 0 => p.warn, 1 => Color32::from_rgb(0xd0, 0x8a, 0x2e), _ => p.accent };
+		let sev_col = |s: u8| match s { 0 => p.warn, 1 => p.caution, _ => p.accent };
 		let sev_txt = |c: usize| match checks::cats()[c].2 {
 			0 => tr("ошибка — может сломать текст или игру", "error: may break the text or the game"),
 			1 => tr("пропуск — одинаковые тексты одной строкой", "gap: identical texts on one line"),
@@ -2531,7 +2626,11 @@ impl App {
 		let desc = checks::cat_desc(self.cat);
 		let hx = right.min.x + 18.0;
 		ui.painter().text(Pos2::new(hx, right.min.y + 22.0), Align2::LEFT_CENTER, format!("{title} · {}", group(counts[self.cat])), f_semi(16.0), p.text);
-		paint_text_clipped(ui, Rect::from_min_size(Pos2::new(hx, right.min.y + 36.0), Vec2::new(right.width() - 36.0, 18.0)), desc, f_body(12.5), p.muted, Align2::LEFT_CENTER);
+		{
+			let r = Rect::from_min_size(Pos2::new(hx, right.min.y + 36.0), Vec2::new(right.width() - 36.0, 18.0));
+			paint_text_clipped(ui, r, desc, f_body(12.5), p.muted, Align2::LEFT_CENTER);
+			ui.interact(r, ui.id().with("cat_desc"), Sense::hover()).on_hover_text(desc);
+		}
 		{
 			let cy = right.min.y + 62.0;
 			ui.painter().text(Pos2::new(hx, cy + 15.0), Align2::LEFT_CENTER, tr("Показывать:", "Show:"), f_body(13.0), p.muted);
@@ -2545,12 +2644,7 @@ impl App {
 				let on = self.kinds[k];
 				ui.painter().rect(r, 15, if on { p.sel } else if resp.hovered() { p.div2 } else { Color32::TRANSPARENT }, Stroke::new(1.0, if on { p.accent } else { p.div }), StrokeKind::Inside);
 				let b = Rect::from_center_size(Pos2::new(r.min.x + 19.0, r.center().y), Vec2::splat(14.0));
-				if on {
-					ui.painter().rect_filled(b, 4, p.accent);
-					paint_icon(ui, "check", b.shrink(1.5), p.on_accent);
-				} else {
-					ui.painter().rect(b, 4, Color32::TRANSPARENT, Stroke::new(1.5, p.muted), StrokeKind::Inside);
-				}
+				tick_mark(ui.painter(), b, if on { 2 } else { 0 });
 				ui.painter().text(Pos2::new(r.min.x + 34.0, r.center().y), Align2::LEFT_CENTER, text, f_body(13.0), if on { p.text } else { p.muted });
 				if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
 					self.kinds[k] = !self.kinds[k];
@@ -2616,7 +2710,7 @@ impl App {
 						if resp.hovered() || open {
 							ui.painter().rect_filled(rr, 6, p.div2.gamma_multiply(if open { 0.9 } else { 0.5 }));
 						}
-						let tw = rr.width() - 150.0;
+						let tw = rr.width() - 166.0;
 						let tx = rr.min.x + 8.0;
 						let g = ui.painter().layout_no_wrap(w.to_string(), f_mono(12.0), p.warn);
 						let wr = Rect::from_min_size(Pos2::new(tx, rr.min.y + 8.0), Vec2::new((g.size().x + 14.0).min(tw - 140.0), 20.0));
@@ -2632,7 +2726,7 @@ impl App {
 						let more = if files.len() > 4 { lformat!(" и ещё {} файлов", " and {} more files", files.len() - 4) } else { String::new() };
 						let wh = format!("{}{more}", files.iter().take(4).copied().collect::<Vec<_>>().join(", "));
 						paint_text_clipped(ui, Rect::from_min_size(Pos2::new(tx, rr.min.y + 32.0), Vec2::new(tw, 18.0)), &wh, f_body(12.0), p.muted, Align2::LEFT_CENTER);
-						paint_text_clipped(ui, Rect::from_min_size(Pos2::new(tx, rr.min.y + 54.0), Vec2::new(tw, 18.0)), &lformat!("например: {}", "for example: {}", v[0].ru), f_body(12.5), p.text, Align2::LEFT_CENTER);
+						paint_text_clipped(ui, Rect::from_min_size(Pos2::new(tx, rr.min.y + 54.0), Vec2::new(tw, 18.0)), &lformat!("например: {}", "for example: {}", v[0].ru.trim()), f_body(12.5), p.text, Align2::LEFT_CENTER);
 						let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(rr.max.x - 140.0, rr.min.y + 6.0), Pos2::new(rr.max.x - 4.0, rr.max.y - 6.0))).layout(egui::Layout::top_down(egui::Align::Max)));
 						bu.spacing_mut().item_spacing.y = 6.0;
 						if small_button(&mut bu, &p, if open { tr("Свернуть", "Collapse") } else { tr("Показать все", "Show all") }, Some(if open { "chevron-up" } else { "chevron-down" }), 28.0, true, p.accent).clicked() || resp.clicked() {
@@ -2653,7 +2747,7 @@ impl App {
 				if resp.hovered() {
 					ui.painter().rect_filled(rr, 6, p.div2.gamma_multiply(0.5));
 				}
-				let tw = rr.width() - 150.0;
+				let tw = rr.width() - 166.0;
 				if it.cat == checks::CAT_UNTR {
 					let tx = rr.min.x + 8.0;
 					let cnt = format!(" ({})", group(it.count));
@@ -2661,7 +2755,7 @@ impl App {
 					let t = if it.en.is_empty() { it.ru.clone() } else { it.en.clone() };
 					let tg = ui.fonts(|f| f.layout_no_wrap(t.clone(), f_mono(13.5), p.text).size().x).min(tw - cw - 20.0);
 					paint_text_clipped(ui, Rect::from_min_size(Pos2::new(tx, rr.min.y + 10.0), Vec2::new(tg, 20.0)), &t, f_mono(13.5), p.text, Align2::LEFT_CENTER);
-					ui.painter().text(Pos2::new(tx + tg, rr.min.y + 20.0), Align2::LEFT_CENTER, cnt, f_semi(14.0), Color32::from_rgb(0xd0, 0x8a, 0x2e));
+					ui.painter().text(Pos2::new(tx + tg, rr.min.y + 20.0), Align2::LEFT_CENTER, cnt, f_semi(14.0), p.caution);
 					let wh = if it.count == 1 { lformat!("{} · строка {}", "{} · line {}", it.file, it.line) } else { it.files.clone() };
 					paint_text_clipped(ui, Rect::from_min_size(Pos2::new(tx, rr.min.y + 34.0), Vec2::new(tw - 8.0, 18.0)), &wh, f_body(12.0), p.muted, Align2::LEFT_CENTER);
 				} else {
@@ -2676,7 +2770,7 @@ impl App {
 					let tw2 = tw - 130.0;
 					let mut ty = rr.min.y + 8.0;
 					let nl = it.what.starts_with('\\') || it.pair == checks::NO_PAIR;
-					let chip_col = if nl { Color32::from_rgb(0xd0, 0x8a, 0x2e) } else { p.warn };
+					let chip_col = if nl { p.caution } else { p.warn };
 					let g = ui.painter().layout_no_wrap(it.what.clone(), f_mono(12.0), chip_col);
 					let wr = Rect::from_min_size(Pos2::new(tx, ty), Vec2::new((g.size().x + 14.0).min(tw2), 20.0));
 					ui.painter().rect_filled(wr, 4, chip_col.gamma_multiply(0.16));
@@ -2776,7 +2870,7 @@ impl App {
 			painter.rect(rect, 14, p.bg, Stroke::new(1.0, p.div), StrokeKind::Inside);
 			let x0 = rect.min.x + 22.0;
 			let iw = rect.width() - 44.0;
-			painter.text(Pos2::new(x0, rect.min.y + 26.0), Align2::LEFT_CENTER, tr("Значки в русском тексте", "Icons in the Russian text"), f_semi(18.0), p.text);
+			painter.text(Pos2::new(x0, rect.min.y + 26.0), Align2::LEFT_CENTER, tr("Значки в тексте", "Icons in the text"), f_semi(18.0), p.text);
 			painter.text(Pos2::new(x0, rect.min.y + 50.0), Align2::LEFT_CENTER, tr("Коды <I…> показываются картинками из текстур игры — только здесь, в Сверке (английский и русский столбцы). В файлы перевода ничего не пишется.", "<I…> codes are shown as images from the game's textures, only here in Compare (English and Russian columns). Nothing is written to the translation files."), f_body(12.5), p.muted);
 			let mut y = rect.min.y + 70.0;
 			{
@@ -2882,7 +2976,7 @@ impl App {
 						pick = Some(*n);
 					}
 				}
-			});
+			}).middle_scroll(&c);
 			if let Some(n) = pick {
 				self.btn_sel = Some(n);
 			}
@@ -2952,7 +3046,7 @@ impl App {
 						}
 					}
 				});
-			});
+			}).middle_scroll(&pc);
 			if let (Some(v), Some(n)) = (chosen, sel) {
 				if self.btn.device < 5 {
 					self.btn.pad.insert(n, v);
@@ -3064,7 +3158,7 @@ impl App {
 					}
 					ui.painter().line_segment([Pos2::new(rr.min.x, rr.max.y), Pos2::new(rr.max.x, rr.max.y)], Stroke::new(1.0, p.div2));
 				}
-			});
+			}).middle_scroll(&c);
 			if let Some(o) = vbar(ui, &p, "hidden", Rect::from_min_max(Pos2::new(body.max.x - BAR_W + 2.0, body.min.y + 4.0), Pos2::new(body.max.x - 3.0, body.max.y - 4.0)), out.state.offset.y, out.content_size.y, out.inner_rect.height()) {
 				bar_out = Some(o);
 			}
