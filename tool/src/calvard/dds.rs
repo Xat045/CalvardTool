@@ -26,6 +26,10 @@ struct Info {
 	mips: u32,
 	fmt: Fmt,
 	data_off: usize,
+	/// faces (layers): 1 a plain texture, 6 a cube map, more an array
+	///
+	/// граней (слоёв): 1 — обычная текстура, 6 — кубическая, больше — массив
+	faces: u32,
 }
 
 fn u32at(d: &[u8], o: usize) -> u32 {
@@ -43,8 +47,15 @@ fn info(d: &[u8]) -> Result<Info, String> {
 		return Err(lformat!("неверный размер текстуры {w}x{h}", "invalid texture size {w}x{h}"));
 	}
 	let caps2 = u32at(d, 112);
+	let mut faces = 1;
 	if caps2 & 0x200 != 0 {
-		return Err(tr("кубические текстуры не поддерживаются", "cube textures are not supported").into());
+		if caps2 & 0xFC00 != 0xFC00 {
+			return Err(tr("кубическая текстура без части граней не поддерживается", "a cube map without some of its faces is not supported").into());
+		}
+		faces = 6;
+	}
+	if caps2 & 0x200000 != 0 {
+		return Err(tr("объёмные текстуры не поддерживаются", "volume textures are not supported").into());
 	}
 	let pf_flags = u32at(d, 80);
 	let four = &d[84..88];
@@ -52,15 +63,20 @@ fn info(d: &[u8]) -> Result<Info, String> {
 		b"DXT1" => (Fmt::Bc(1), 128),
 		b"DXT3" => (Fmt::Bc(2), 128),
 		b"DXT5" => (Fmt::Bc(3), 128),
+		b"BC4U" | b"ATI1" => (Fmt::Bc(4), 128),
+		b"BC5U" | b"ATI2" => (Fmt::Bc(5), 128),
 		b"DX10" => {
 			let dxgi = u32at(d, 128);
-			if u32at(d, 140) > 1 {
-				return Err(tr("массивы текстур не поддерживаются", "texture arrays are not supported").into());
+			if u32at(d, 132) == 4 {
+				return Err(tr("объёмные текстуры не поддерживаются", "volume textures are not supported").into());
 			}
+			faces = if u32at(d, 136) & 4 != 0 { 6 } else { 1 } * u32at(d, 140).max(1);
 			let f = match dxgi {
 				70..=72 => Fmt::Bc(1),
 				73..=75 => Fmt::Bc(2),
 				76..=78 => Fmt::Bc(3),
+				80 => Fmt::Bc(4),
+				83 => Fmt::Bc(5),
 				97..=99 => Fmt::Bc(7),
 				27..=29 => Fmt::Rgba,
 				87 | 88 | 90 | 91 => Fmt::Bgra,
@@ -73,7 +89,10 @@ fn info(d: &[u8]) -> Result<Info, String> {
 		}
 		_ => return Err(lformat!("формат {:?} не поддерживается", "format {:?} is not supported", String::from_utf8_lossy(four))),
 	};
-	Ok(Info { w, h, mips, fmt, data_off: off })
+	if faces > 64 {
+		return Err(lformat!("слишком много слоёв: {faces}", "too many layers: {faces}"));
+	}
+	Ok(Info { w, h, mips, fmt, data_off: off, faces })
 }
 
 fn variant(n: u8) -> CompressionVariant {
@@ -81,6 +100,8 @@ fn variant(n: u8) -> CompressionVariant {
 		1 => CompressionVariant::BC1,
 		2 => CompressionVariant::BC2,
 		3 => CompressionVariant::BC3,
+		4 => CompressionVariant::BC4,
+		5 => CompressionVariant::BC5,
 		_ => CompressionVariant::BC7(BC7Settings::alpha_fast()),
 	}
 }
@@ -92,24 +113,29 @@ fn level_size(fmt: Fmt, w: u32, h: u32) -> usize {
 	}
 }
 
-/// Whether this texture can be converted to PNG and back.
+/// Bytes per face with all its mip levels.
 ///
-/// Можно ли перевести эту текстуру в PNG и обратно.
-pub fn supported(d: &[u8]) -> bool {
-	info(d).is_ok()
+/// Байт на одну грань со всеми её mip-уровнями.
+fn face_size(i: &Info) -> usize {
+	(0..i.mips).map(|m| level_size(i.fmt, i.w >> m, i.h >> m)).sum()
 }
 
-pub struct Decoded {
-	pub png: Vec<u8>,
-}
-
-pub fn decompile(d: &[u8]) -> Result<Decoded, String> {
-	let i = info(d)?;
-	let size = level_size(i.fmt, i.w, i.h);
-	let data = d.get(i.data_off..i.data_off + size).ok_or(tr("DDS обрезан", "the DDS is truncated"))?;
-	let mut rgba = vec![0u8; (i.w * i.h * 4) as usize];
-	match i.fmt {
-		Fmt::Bc(n) => block_compression::decode::decompress_blocks_as_rgba8(variant(n), i.w, i.h, data, &mut rgba),
+/// Main level of one face -> RGBA.
+///
+/// Основной уровень одной грани -> RGBA.
+fn decode_level(fmt: Fmt, w: u32, h: u32, data: &[u8]) -> Vec<u8> {
+	let mut rgba = vec![0u8; (w * h * 4) as usize];
+	match fmt {
+		Fmt::Bc(n) => {
+			block_compression::decode::decompress_blocks_as_rgba8(variant(n), w, h, data, &mut rgba);
+			for p in rgba.chunks_exact_mut(4) {
+				match n {
+					4 => { let r = p[0]; p.copy_from_slice(&[r, r, r, 255]) }
+					5 => { let (r, g) = (p[0], p[1]); p.copy_from_slice(&[r, g, 0, 255]) }
+					_ => {}
+				}
+			}
+		}
 		Fmt::Rgba => rgba.copy_from_slice(data),
 		Fmt::Bgra => {
 			for (o, p) in rgba.chunks_exact_mut(4).zip(data.chunks_exact(4)) {
@@ -117,7 +143,127 @@ pub fn decompile(d: &[u8]) -> Result<Decoded, String> {
 			}
 		}
 	}
-	let img = RgbaImage::from_raw(i.w, i.h, rgba).ok_or(tr("ошибка размера", "size error"))?;
+	rgba
+}
+
+/// Whether this texture can be converted to PNG and back.
+///
+/// Можно ли перевести эту текстуру в PNG и обратно.
+pub fn supported(d: &[u8]) -> bool {
+	info(d).is_ok() || psd_info(d).is_ok()
+}
+
+pub struct Decoded {
+	pub png: Vec<u8>,
+}
+
+fn psd_info(d: &[u8]) -> Result<(usize, usize, usize), String> {
+	let be16 = |o: usize| d.get(o..o + 2).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]) as usize);
+	let be32 = |o: usize| d.get(o..o + 4).map_or(0, |b| u32::from_be_bytes(b.try_into().unwrap()) as usize);
+	if !d.starts_with(b"8BPS") || be16(4) != 1 {
+		return Err(tr("это не DDS", "this is not a DDS").into());
+	}
+	let (ch, h, w, depth, mode) = (be16(12), be32(14), be32(18), be16(22), be16(24));
+	if !(3..=56).contains(&ch) || depth != 8 || mode != 3 || w == 0 || h == 0 || w > 30000 || h > 30000 {
+		return Err(lformat!("PSD: поддерживается только RGB 8 бит (каналов {ch}, глубина {depth}, режим {mode})", "PSD: only 8-bit RGB is supported (channels {ch}, depth {depth}, mode {mode})"));
+	}
+	Ok((ch, w, h))
+}
+
+fn psd_decode(d: &[u8]) -> Result<RgbaImage, String> {
+	let (ch, w, h) = psd_info(d)?;
+	let be16 = |o: usize| d.get(o..o + 2).map(|b| u16::from_be_bytes([b[0], b[1]]) as usize).ok_or(tr("PSD обрезан", "PSD is truncated"));
+	let be32 = |o: usize| d.get(o..o + 4).map(|b| u32::from_be_bytes(b.try_into().unwrap()) as usize).ok_or(tr("PSD обрезан", "PSD is truncated"));
+	let mut o = 26;
+	for _ in 0..3 {
+		o += 4 + be32(o)?;
+	}
+	let comp = be16(o)?;
+	o += 2;
+	let used = ch.min(4);
+	let mut planes = vec![vec![0u8; w * h]; used];
+	match comp {
+		0 => {
+			for (c, plane) in planes.iter_mut().enumerate() {
+				let s = o + c * w * h;
+				plane.copy_from_slice(d.get(s..s + w * h).ok_or(tr("PSD обрезан", "PSD is truncated"))?);
+			}
+		}
+		1 => {
+			let counts = (0..ch * h).map(|i| be16(o + i * 2)).collect::<Result<Vec<_>, _>>()?;
+			let mut p = o + ch * h * 2;
+			for c in 0..ch {
+				for y in 0..h {
+					let n = counts[c * h + y];
+					let src = d.get(p..p + n).ok_or(tr("PSD обрезан", "PSD is truncated"))?;
+					p += n;
+					if c >= used {
+						continue;
+					}
+					let row = &mut planes[c][y * w..(y + 1) * w];
+					let (mut i, mut x) = (0, 0);
+					while i < src.len() && x < w {
+						let k = src[i] as i8;
+						i += 1;
+						if k >= 0 {
+							let n = (k as usize + 1).min(w - x);
+							row[x..x + n].copy_from_slice(src.get(i..i + n).ok_or(tr("PSD: неверная строка", "PSD: bad row"))?);
+							i += k as usize + 1;
+							x += n;
+						} else if k != -128 {
+							let n = ((1 - k as isize) as usize).min(w - x);
+							let v = *src.get(i).ok_or(tr("PSD: неверная строка", "PSD: bad row"))?;
+							row[x..x + n].fill(v);
+							i += 1;
+							x += n;
+						}
+					}
+				}
+			}
+		}
+		x => return Err(lformat!("PSD: сжатие {x} не поддерживается", "PSD: compression {x} is not supported")),
+	}
+	let mut rgba = vec![255u8; w * h * 4];
+	for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
+		for c in 0..used {
+			px[c] = planes[c][i];
+		}
+	}
+	RgbaImage::from_raw(w as u32, h as u32, rgba).ok_or_else(|| tr("ошибка размера", "size error").to_string())
+}
+
+fn psd_encode(img: &RgbaImage, orig_channels: usize) -> Vec<u8> {
+	let (w, h) = (img.width() as usize, img.height() as usize);
+	let ch = if orig_channels >= 4 || img.pixels().any(|p| p.0[3] != 255) { 4 } else { 3 };
+	let mut d = b"8BPS".to_vec();
+	d.extend(1u16.to_be_bytes());
+	d.extend([0; 6]);
+	d.extend((ch as u16).to_be_bytes());
+	d.extend((h as u32).to_be_bytes());
+	d.extend((w as u32).to_be_bytes());
+	d.extend(8u16.to_be_bytes());
+	d.extend(3u16.to_be_bytes());
+	d.extend([0; 12]);
+	d.extend(0u16.to_be_bytes());
+	for c in 0..ch {
+		d.extend(img.as_raw().chunks_exact(4).map(|p| p[c]));
+	}
+	d
+}
+
+pub fn decompile(d: &[u8]) -> Result<Decoded, String> {
+	if d.starts_with(b"8BPS") {
+		return Ok(Decoded { png: to_png(&psd_decode(d)?)? });
+	}
+	let i = info(d)?;
+	let size = level_size(i.fmt, i.w, i.h);
+	let mut rgba = Vec::with_capacity((i.w * i.h * 4 * i.faces) as usize);
+	for f in 0..i.faces as usize {
+		let off = i.data_off + f * face_size(&i);
+		let data = d.get(off..off + size).ok_or(tr("DDS обрезан", "the DDS is truncated"))?;
+		rgba.extend(decode_level(i.fmt, i.w, i.h, data));
+	}
+	let img = RgbaImage::from_raw(i.w, i.h * i.faces, rgba).ok_or(tr("ошибка размера", "size error"))?;
 	let png = to_png(&img)?;
 	Ok(Decoded { png })
 }
@@ -146,12 +292,21 @@ fn encode_level(img: &RgbaImage, fmt: Fmt) -> Vec<u8> {
 ///
 /// PNG + исходный DDS -> новый DDS того же формата (с mip-уровнями, как в оригинале).
 pub fn compile(png: &[u8], orig: &[u8]) -> Result<(Vec<u8>, Option<String>), String> {
+	if orig.starts_with(b"8BPS") {
+		let (ch, ow, oh) = psd_info(orig)?;
+		let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| lformat!("не удалось прочитать PNG: {e}", "could not read the PNG: {e}"))?.to_rgba8();
+		let warn = ((img.width() as usize, img.height() as usize) != (ow, oh)).then(|| lformat!("размер изменён: было {ow}x{oh}, стало {}x{}", "size changed: was {ow}x{oh}, now {}x{}", img.width(), img.height()));
+		return Ok((psd_encode(&img, ch), warn));
+	}
 	let i = info(orig)?;
-	let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| lformat!("не удалось прочитать PNG: {e}", "could not read the PNG: {e}"))?.to_rgba8();
-	let (w, h) = (img.width(), img.height());
+	let full = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| lformat!("не удалось прочитать PNG: {e}", "could not read the PNG: {e}"))?.to_rgba8();
+	if full.height() % i.faces != 0 {
+		return Err(lformat!("высота {} не делится на число граней {} (грани — одна под другой)", "height {} is not divisible by the number of faces {} (faces go one under another)", full.height(), i.faces));
+	}
+	let (w, h) = (full.width(), full.height() / i.faces);
 	let mut warn = None;
 	if (w, h) != (i.w, i.h) {
-		warn = Some(lformat!("размер изменён: было {}x{}, стало {w}x{h}", "size changed: was {}x{}, now {w}x{h}", i.w, i.h));
+		warn = Some(lformat!("размер изменён: было {}x{}, стало {w}x{}", "size changed: was {}x{}, now {w}x{}", i.w, i.h * i.faces, h * i.faces));
 	}
 	let mut out = orig[..i.data_off].to_vec();
 	out[12..16].copy_from_slice(&h.to_le_bytes());
@@ -167,10 +322,13 @@ pub fn compile(png: &[u8], orig: &[u8]) -> Result<(Vec<u8>, Option<String>), Str
 	if u32at(orig, 28) != 0 {
 		out[28..32].copy_from_slice(&mips.to_le_bytes());
 	}
-	for m in 0..mips {
-		let (lw, lh) = ((w >> m).max(1), (h >> m).max(1));
-		let lvl = if m == 0 { img.clone() } else { image::imageops::resize(&img, lw, lh, image::imageops::FilterType::Triangle) };
-		out.extend(encode_level(&lvl, i.fmt));
+	for f in 0..i.faces {
+		let img = if i.faces == 1 { full.clone() } else { image::imageops::crop_imm(&full, 0, f * h, w, h).to_image() };
+		for m in 0..mips {
+			let (lw, lh) = ((w >> m).max(1), (h >> m).max(1));
+			let lvl = if m == 0 { img.clone() } else { image::imageops::resize(&img, lw, lh, image::imageops::FilterType::Triangle) };
+			out.extend(encode_level(&lvl, i.fmt));
+		}
 	}
 	Ok((out, warn))
 }

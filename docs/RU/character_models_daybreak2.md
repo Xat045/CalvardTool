@@ -46,7 +46,7 @@ ID    | CHR          | Полное имя в игре | Портрет
 101   | chr0115      | Melchior | btlface0_c0115
 102   | chr0116      | Gerard Dantès | btlface0_c0116
 103   | chr0117      | Arioch | btlface0_c0117
-104   | chr0118      | Ellroy Harwood | btlface0_c0118
+104   | chr0118      | Ellroy Harwood | avfc0118
 105   | chr0119      | President Gramheart
 106   | chr0300      | Alvis | btlface0_c0300
 107   | chr0301      | Cao Lee | avfc0301
@@ -118,8 +118,8 @@ ID    | CHR          | Полное имя в игре | Портрет
 155   | chr0010      | Grendel Zolga | btlface0_c0010
 158   | chr0122      | Ixs | btlface0_c0122
 158   | chr0122_c00  | Ixs (Twin Enforcer - Brother/Hooded) | btlface0_c0122
-159   | chr5120      | Jorda | btlface0_c5120
-159   | chr5120_c00  | Jorda (Twin Enforcer - Sister/Hooded) | btlface0_c5120
+159   | chr5120      | Jorda | avfc5120
+159   | chr5120_c00  | Jorda (Twin Enforcer - Sister/Hooded) | avfc5120
 160   | chr0334      | Gaolang | btlface0_c0334
 161   | chr0121      | Gardenmaster | btlface0_c0121
 163   | chr0333      | Man in a Black Coat
@@ -129,7 +129,7 @@ ID    | CHR          | Полное имя в игре | Портрет
 166   | chr5325      | Mirabel
 167   | chr5326      | Dominique
 168   | chr5323      | Chief Developer Rosalie
-169   | chr5327      | Towa | btlface0_c5327
+169   | chr5327      | Towa | avfc5327
 172   | chr0122_c01  | Ixs (Disguised)
 200   | chr5008      | Mare | avfc5008
 215   | chr5009_c00  | Lapis | avfc5009_00
@@ -2167,11 +2167,11 @@ ID    | CHR          | Полное имя в игре | Портрет
 
 CHR         | Портрет
 ----------- | ----
-chr0000_c60 | avfc0000
-chr0002_c60 | avfc0002
-chr5003_c58 | avfc5003
-chr5003_c60 | avfc5003
-chr5117     | avfc5117
+chr0000_c60 |
+chr0002_c60 |
+chr5003_c58 |
+chr5003_c60 |
+chr5117     |
 chr8500     |
 chr8997     |
 chr8998     |

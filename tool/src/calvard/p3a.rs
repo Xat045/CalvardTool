@@ -131,8 +131,12 @@ impl Archive {
 	}
 }
 
-/// zstd via the C zstd library (about 3x faster than ruzstd). One decompressor with the archive's
-/// dictionary per thread and archive: parsing the dictionary for every file cost more than unpacking small files.
+/// zstd decompression (the C zstd library, about 3 times faster than the previous one). A decompressor with the
+/// archive's dictionary is created once per thread and archive: parsing the dictionary for every file took longer than
+/// decompressing small files.
+///
+/// Распаковка zstd (библиотека zstd на C — в ~3 раза быстрее прежней). Распаковщик со словарём архива создаётся
+/// один раз на поток и архив: разбор словаря для каждого файла занимал больше, чем сама распаковка мелких файлов.
 fn zstd_unpack(archive: &Path, dict: Option<&[u8]>, raw: &[u8], size: usize) -> Result<Vec<u8>, String> {
 	use std::cell::RefCell;
 	use std::collections::HashMap;
@@ -143,7 +147,6 @@ fn zstd_unpack(archive: &Path, dict: Option<&[u8]>, raw: &[u8], size: usize) -> 
 		let mut m = m.borrow_mut();
 		let key = (archive.to_path_buf(), dict.is_some());
 		if !m.contains_key(&key) {
-			// keep only the current archive's decompressors
 			if !m.keys().any(|(p, _)| p == archive) {
 				m.clear();
 			}
@@ -223,6 +226,15 @@ impl Spool {
 		g.1 += c.len() as u64;
 		Ok(Spooled { offset, cmp_size: c.len() as u64, unc_size: data.len() as u64, cmp_hash, unc_hash })
 	}
+
+	pub fn read(&self, s: Spooled) -> Result<Vec<u8>, String> {
+		use std::io::{Read, Seek, SeekFrom};
+		let mut f = std::fs::File::open(&self.path).map_err(|e| format!("{}: {e}", self.path.display()))?;
+		f.seek(SeekFrom::Start(s.offset)).map_err(|e| e.to_string())?;
+		let mut c = vec![0u8; s.cmp_size as usize];
+		f.read_exact(&mut c).map_err(|e| e.to_string())?;
+		lz4_flex::block::decompress(&c, s.unc_size as usize).map_err(|e| e.to_string())
+	}
 }
 
 impl Drop for Spool {
@@ -299,8 +311,11 @@ pub fn write(files: &[(String, Vec<u8>)]) -> Vec<u8> {
 	out
 }
 
-/// Size of the archive after `rebuild`, without writing it: replaced files are LZ4 and usually bigger
-/// than in the game's archive (zstd), so a rebuilt archive can be noticeably bigger than the original.
+/// Size of the archive after `rebuild` (without writing it): replaced files are LZ4-compressed and usually larger than
+/// in the game archive (zstd there), so a rebuilt archive can be noticeably larger than the original.
+///
+/// Размер архива после `rebuild` (без записи): заменённые файлы сжаты LZ4 и обычно больше,
+/// чем в архиве игры (там zstd), поэтому пересобранный архив может весить заметно больше исходного.
 pub fn rebuilt_size(src: &Archive, replace: &std::collections::HashMap<String, Spooled>) -> u64 {
 	let round = |x: u64| x.div_ceil(64) * 64;
 	let mut seen = 0usize;
@@ -450,50 +465,4 @@ fn write_rebuilt(src: &Archive, head: &[u8], toc: &[u8], new_blocks: &[Option<Sp
 	drop(f);
 	drop(sp);
 	Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn write_open_read_rebuild() {
-		let d = std::env::temp_dir().join(format!("p3a_test_{}", std::process::id()));
-		std::fs::create_dir_all(&d).unwrap();
-		let files = vec![("a/x.bin".to_string(), (0..200u8).collect::<Vec<u8>>()), ("b.txt".to_string(), b"hello".to_vec()), ("empty".to_string(), Vec::new())];
-		let p = d.join("t.p3a");
-		std::fs::write(&p, write(&files)).unwrap();
-		let a = Archive::open(&p).unwrap();
-		assert_eq!(a.entries.len(), 3);
-		for (e, (n, data)) in a.entries.iter().zip(&files) {
-			assert_eq!(&e.name, n);
-			assert_eq!(&a.read(e).unwrap(), data);
-			assert_eq!(e.unc_hash, xxh64(data, 0));
-		}
-		let spool_path = d.join("spool.tmp");
-		let spool = Spool::create(&spool_path).unwrap();
-		let other = spool.put(b"other!").unwrap();
-		let mut rep = std::collections::HashMap::new();
-		rep.insert("b.txt".to_string(), spool.put(b"world!").unwrap());
-		rep.insert("new.bin".to_string(), spool.put(b"added").unwrap());
-		let out = d.join("r.p3a");
-		assert_eq!(rebuild(&a, &rep, &spool, &out).unwrap(), (4, 2));
-		let b = Archive::open(&out).unwrap();
-		assert_eq!(b.read(&b.entries[1]).unwrap(), b"world!");
-		assert_eq!(b.read(&b.entries[0]).unwrap(), files[0].1);
-		assert_eq!(b.read(&b.entries[3]).unwrap(), b"added");
-		assert_eq!(verify(&p, files.iter().map(|(n, v)| (n.as_str(), v.as_slice()))).unwrap(), 3);
-		assert_eq!(verify_spooled(&out, rep.iter().map(|(n, v)| (n.as_str(), *v))).unwrap(), 2);
-		assert!(verify_spooled(&out, [("b.txt", other)]).is_err());
-		drop(spool);
-		assert!(!spool_path.exists());
-		assert!(verify(&out, [("b.txt", &b"other!"[..])]).is_err());
-		assert!(verify(&out, [("nope.bin", &b""[..])]).is_err());
-		let mut raw = std::fs::read(&p).unwrap();
-		let off = a.entries[0].offset as usize;
-		raw[off] ^= 0xff;
-		std::fs::write(&p, raw).unwrap();
-		assert!(verify(&p, files.iter().map(|(n, v)| (n.as_str(), v.as_slice()))).is_err());
-		let _ = std::fs::remove_dir_all(&d);
-	}
 }

@@ -28,7 +28,7 @@ ID    | CHR          | Full name in the game | Portrait
 12    | chr5117      | Shizuna Rem Misurugi | avfc5117
 13    | chr0304      | Kurogane | avfc0304
 14    | chr5118      | Lucrezia Isselee | avfc5118
-15    | chr0009      | Van/Grendel | btlface0_c0009
+15    | chr0009      | Van/Grendel | avfc0009
 62    | chr5113      | Rixia Mao | avfc5113
 63    | chr5112      | Fie Claussell | avfc5112
 64    | rob0000      | FIO
@@ -1624,11 +1624,11 @@ Selected by file name. Portrait: the one CalvardCompare shows for an actor a sce
 
 CHR         | Portrait
 ----------- | ----
-chr0000_c60 | avfc0000
-chr0002_c60 | avfc0002
-chr5001_c60 | avfc5001
-chr5003_c58 | avfc5003
-chr5003_c60 | avfc5003
+chr0000_c60 |
+chr0002_c60 |
+chr5001_c60 |
+chr5003_c58 |
+chr5003_c60 |
 chr8500     |
 chr8998     |
 chr8999     |

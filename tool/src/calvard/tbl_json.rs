@@ -463,8 +463,11 @@ pub fn compile(src: &[u8], orig: &[u8]) -> Result<Vec<u8>, String> {
 	Ok(o.b)
 }
 
-/// Record size of a section whose fields were found from the data (names like field8, int16, float20, short4,
+/// Record size of a section whose fields were inferred from the data (names like field8, int16, float20, short4,
 /// byte6); None if the record has a field with another name (a section with a schema).
+///
+/// Размер записи раздела, поля которого определены по данным (имена вида field8, int16, float20, short4, byte6);
+/// None, если в записи есть поле с другим именем (раздел со схемой).
 fn auto_len(row: &Map<String, Value>) -> Option<usize> {
 	let mut len = 0;
 	for k in row.keys() {
@@ -485,8 +488,6 @@ pub fn texts(doc: &Value) -> Vec<(String, String)> {
 		let Some(name) = block.get("name").and_then(|v| v.as_str()) else { continue };
 		let names = super::tbl::text_field_names(name);
 		let rows = block.get("data").and_then(|v| v.as_array()).map_or(&[][..], |a| a.as_slice());
-		// a section whose fields were found from the data, while the Excel schema has text fields for this record
-		// size: field<offset> gets the same name as in Excel
 		let excel = rows.first().and_then(|r| r.as_object()).and_then(|m| super::tbl::text_fields(name, auto_len(m)?));
 		let id_of = |k: &str| -> String {
 			let off = k.strip_prefix("field").and_then(|n| n.parse::<usize>().ok());

@@ -23,6 +23,13 @@ fn game_items() -> [&'static str; 4] {
 	[tr("Определить по папке игры", "Auto-detect"), "Trails through Daybreak", "Trails through Daybreak II", "Trails beyond the Horizon"]
 }
 
+const TTF_KIND: TtfKind = TtfKind { atlas: true, sjis: false, font_exts: &["fnt", "json"] };
+
+fn ttf_job(j: TtfJob) -> Result<String, String> {
+	let (out, png, n) = calvard_tool::calvard::fnt::ttf_files(&j.font, &j.atlas, &j.ttf, &j.chars)?;
+	Ok(trf!("Букв из .ttf: {} → {} (+ .fnt), атлас {}", "Letters from the .ttf: {} → {} (+ .fnt), atlas {}", n, out.display(), png.display()))
+}
+
 #[derive(Default)]
 struct Shared {
 	log: Mutex<Vec<String>>,
@@ -49,17 +56,9 @@ struct GuiSink {
 	ctx: egui::Context,
 }
 
-fn log_path() -> PathBuf {
-	exe_dir().join("CalvardTool.log")
-}
-
 impl jobs::Sink for GuiSink {
 	fn log(&self, s: &str) {
 		self.shared.log.lock().unwrap().push(s.to_string());
-		use std::io::Write;
-		if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log_path()) {
-			let _ = f.write_all(format!("{s}\r\n").as_bytes());
-		}
 		self.ctx.request_repaint();
 	}
 	fn progress(&self, done: usize, total: usize) {
@@ -178,6 +177,7 @@ struct App {
 	///
 	/// вкладка окна: 0 — разборка, 1 — сборка
 	page: usize,
+	ttf: TtfPage,
 	log: Vec<LogLine>,
 	log_to_end: bool,
 	shared: Option<Arc<Shared>>,
@@ -212,14 +212,17 @@ struct App {
 	///
 	/// разборка: файл не разобрался — в папку как есть (иначе пропустить)
 	keep_failed: bool,
-	/// "Project folders" step of the picker (None — not chosen yet): applied to the project folder when
-	/// decompiling starts, not when chosen, so changing the project folder or game afterwards keeps it
-	sections: Option<bool>,
 	tex_dds: bool,
 	/// decompile: tables to .json (otherwise .xlsx), kept in the .ini (table_fmt)
 	///
 	/// разборка: таблицы в .json (иначе .xlsx), хранится в .ini (table_fmt)
 	tables_json: bool,
+	/// the folder structure step of "What to decompile" (None: not chosen): applied to the project folder when the
+	/// decompile starts, not when it is chosen, otherwise changing the project folder or the game afterwards would lose it
+	///
+	/// шаг «Папки проекта» в «Что разбирать» (None — не выбирали): применяется к папке проекта при запуске
+	/// разборки, а не при выборе — иначе смена папки проекта или игры после выбора его теряет
+	sections: Option<bool>,
 	/// the next build runs without the translation check ("Build anyway")
 	///
 	/// следующая сборка — без проверки перевода («Собрать всё равно»)
@@ -247,7 +250,7 @@ impl App {
 			let _ = std::fs::copy(exe_dir().join("KaiTool.ini"), exe_dir().join("CalvardTool.ini"));
 		}
 		let st = Settings::load("CalvardTool.ini", "CalvardTool");
-		UI_EN.store(st.get("lang") != Some("ru"), std::sync::atomic::Ordering::Relaxed);
+		load_ui_lang(st.get("lang"));
 		let dark = st.get("dark") == Some("1");
 		let pal = Pal::get(dark);
 		apply_visuals(&cc.egui_ctx, &pal);
@@ -271,7 +274,8 @@ impl App {
 			game_sel,
 			mode: if st.get("mode") == Some("mod") { 1 } else { 0 },
 			tab: 0,
-			page: if st.get("page") == Some("1") { 1 } else { 0 },
+			page: st.get("page").and_then(|v| v.parse().ok()).filter(|&v: &usize| v <= 2).unwrap_or(0),
+			ttf: TtfPage::load(&st),
 			log: Vec::new(),
 			log_to_end: false,
 			shared: None,
@@ -289,8 +293,8 @@ impl App {
 			tex_dds: st.get("tex_fmt") == Some("dds"),
 			other_files: st.get("other_files") == Some("1"),
 			keep_failed: st.get("keep_failed") != Some("0"),
-			sections: None,
 			tables_json: st.get("table_fmt") == Some("json"),
+			sections: None,
 			skip_check: false,
 			last_build: None,
 			build_ready: false,
@@ -305,7 +309,8 @@ impl App {
 		st.set("mod_name", &self.mod_name);
 		st.set("mask", &self.mask);
 		st.set("mask_on", if self.mask_on { "1" } else { "0" });
-		st.set("page", if self.page == 1 { "1" } else { "0" });
+		st.set("page", &self.page.to_string());
+		self.ttf.save(st);
 		st.set("tex_fmt", if self.tex_dds { "dds" } else { "png" });
 		st.set("other_files", if self.other_files { "1" } else { "0" });
 		st.set("keep_failed", if self.keep_failed { "1" } else { "0" });
@@ -313,7 +318,7 @@ impl App {
 		st.set("mode", if self.mode == 1 { "mod" } else { "rebuild" });
 		st.set("title", &self.game_sel.to_string());
 		st.set("dark", if self.pal.dark { "1" } else { "0" });
-		st.set("lang", if ui_en() { "en" } else { "ru" });
+		st.set("lang", ui_lang());
 		match sel_game(self.game_sel) {
 			Some(g) => {
 				st.set(&format!("proj_{}", g.key()), &self.proj);
@@ -388,7 +393,7 @@ impl App {
 			check: !self.skip_check,
 			other: true,
 			keep_failed: self.keep_failed,
-			mask: if self.mask_on { self.mask.trim().to_string() } else { String::new() },
+			mask: String::new(),
 			only_changed: true,
 			overwrite_edited: false,
 			game: sel_game(self.game_sel),
@@ -496,17 +501,26 @@ impl App {
 			return;
 		}
 		if let Some(f) = o.sources.iter().find(|f| !f.is_file()) {
-			self.dialog = Dialog::Info(lformat!("Файл не найден:\n{}", "File not found:\n{}", f.display()));
+			self.dialog = Dialog::Info(trf!("Файл не найден:\n{}", "File not found:\n{}", f.display()));
 			return;
 		}
 		let (no_proj, no_out) = (o.proj_dir.as_os_str().is_empty(), compile && o.out_dir.as_os_str().is_empty());
 		if no_proj || no_out {
 			let what = match (no_proj, no_out) {
-				(true, true) => tr("Укажите папку для правки и папку для собранного.", "Choose the project folder and the output folder."),
-				(true, false) => tr("Укажите папку для правки (куда разобрать файлы).", "Choose the project folder (where the files are decompiled)."),
-				_ => tr("Укажите папку для собранного (куда сложить готовые файлы).", "Choose the output folder (where the built files go)."),
+				(true, true) => tr("Укажите папку для правки и папку для собранного.", "Set a folder for editing and a folder for the build."),
+				(true, false) => tr("Укажите папку для правки (куда разобрать файлы).", "Set a folder for editing (where to unpack the files)."),
+				_ => tr("Укажите папку для собранного (куда сложить готовые файлы).", "Set a folder for the build (where to put the finished files)."),
 			};
 			self.dialog = Dialog::Info(what.into());
+			return;
+		}
+		let all = [Game::Daybreak, Game::Daybreak2, Game::Horizon];
+		let names: Vec<&str> = all.iter().map(|g| g.name()).collect();
+		let word_game = |w: &str| Game::from_key(w).and_then(|g| all.iter().position(|&x| x == g));
+		let cur = sel_game(self.game_sel).or_else(|| self.detected()).and_then(|g| all.iter().position(|&x| x == g));
+		let chk = DirCheck { game_dir: &o.game_dir, proj: &o.proj_dir, out: compile.then_some(o.out_dir.as_path()), games: &names, game: cur.unwrap_or(0), proj_game: None, word_game: &word_game };
+		if let Some(m) = dirs_forbidden(&chk) {
+			self.dialog = Dialog::Info(m);
 			return;
 		}
 		if !compile && !confirmed {
@@ -515,7 +529,8 @@ impl App {
 			let free = kjobs::free_space(&o.proj_dir).map(|f| f as f64 / 1073741824.0);
 			if free.map(|f| f < gb).unwrap_or(false) {
 				self.dialog = Dialog::Ask(
-					lformat!("НЕ ХВАТИТ МЕСТА НА ДИСКЕ.\n\nБудет распаковано {n} файлов — нужно примерно {gb:.1} ГБ, а на диске папки для правки свободно {:.1} ГБ.\n\nВыберите папку для правки на диске, где больше места, или освободите место.\nЕсли вам нужен только перевод, укажите в «Папка игры или файлы» папку с русификатором — это намного меньше.\n\nВсё равно начать?", "NOT ENOUGH DISK SPACE.\n\n{n} files will be unpacked, which needs about {gb:.1} GB, but the project folder's disk has {:.1} GB free.\n\nChoose a project folder on a disk with more space, or free some space.\nIf you only need the text, select the translation mod's folder in 'Game folder or files': it is much smaller.\n\nStart anyway?",
+					trf!(
+						"НЕ ХВАТИТ МЕСТА НА ДИСКЕ.\n\nБудет распаковано {n} файлов — нужно примерно {gb:.1} ГБ, а на диске папки для правки свободно {:.1} ГБ.\n\nВыберите папку для правки на диске, где больше места, или освободите место.\nЕсли вам нужен только перевод, укажите в «Папка игры или файлы» папку с русификатором — это намного меньше.\n\nВсё равно начать?", "NOT ENOUGH DISK SPACE.\n\n{n} files will be unpacked — about {gb:.1} GB is needed, but the drive of the editing folder has only {:.1} GB free.\n\nChoose an editing folder on a drive with more space, or free up space.\nIf you only need the translation, set “Game folder or files” to the translation patch folder — it is much smaller.\n\nStart anyway?",
 						free.unwrap_or(0.0)
 					),
 					Action::Start(op),
@@ -523,29 +538,31 @@ impl App {
 				return;
 			} else if gb >= 1.0 {
 				self.dialog = Dialog::Ask(
-					lformat!("Будет распаковано {n} файлов, примерно {gb:.1} ГБ{}.\nЭто может занять много времени.\n\nПродолжить?", "{n} files will be unpacked, about {gb:.1} GB{}.\nThis may take a long time.\n\nContinue?", free.map(|f| lformat!(" (свободно {f:.1} ГБ)", " ({f:.1} GB free)")).unwrap_or_default()),
+					trf!("Будет распаковано {n} файлов, примерно {gb:.1} ГБ{}.\nЭто может занять много времени.\n\nПродолжить?", "{n} files will be unpacked, about {gb:.1} GB{}.\nThis may take a long time.\n\nContinue?", free.map(|f| trf!(" (свободно {f:.1} ГБ)", " ({f:.1} GB free)")).unwrap_or_default()),
 					Action::Start(op),
 				);
 				return;
 			}
 		}
+		if !confirmed && cur.is_some() && let Some(w) = dirs_suspicious(&chk) {
+			self.dialog = Dialog::Ask(trf!("{w}\n\nПроверьте папки. Всё равно начать?", "{w}\n\nCheck the folders. Start anyway?"), Action::Start(op));
+			return;
+		}
 		let out_is_game = !o.game_dir.as_os_str().is_empty() && same_dir(&o.out_dir, &o.game_dir);
 		if compile && o.rebuild && out_is_game {
-			self.dialog = Dialog::Info(tr("При пересборке архивов «Куда сохранять собранное» должна быть другой папкой, не папкой игры: архивы собираются из оригиналов игры. Потом скопируйте собранное в игру с заменой (оригиналы сохраните).", "When rebuilding archives, the 'Output folder' must not be the game folder, because the archives are built from the game's originals. Copy the result into the game afterwards, replacing the files (keep the originals).").into());
+			self.dialog = Dialog::Info(tr("При пересборке архивов «Куда сохранять собранное» должна быть другой папкой, не папкой игры: архивы собираются из оригиналов игры. Потом скопируйте собранное в игру с заменой (оригиналы сохраните).", "When rebuilding archives, “Where to save the build” must be a different folder, not the game folder: archives are built from the game originals. Then copy the build into the game, replacing the files (keep the originals).").into());
 			return;
 		}
 		let dst_mod = o.out_dir.join("mods").join(format!("{}.p3a", kjobs::mod_file_name(&o.mod_name)));
 		if compile && !confirmed && !o.rebuild && dst_mod.exists() && out_is_game {
-			self.dialog = Dialog::Ask(lformat!("Файл {} уже есть в папке игры и будет заменён.\nСделайте резервную копию, если её нет.\n\nПродолжить?", "The file {} already exists in the game folder and will be replaced.\nMake a backup if you don't have one.\n\nContinue?", dst_mod.display()), Action::Start(op));
+			self.dialog = Dialog::Ask(trf!("Файл {} уже есть в папке игры и будет заменён.\nСделайте резервную копию, если её нет.\n\nПродолжить?", "File {} already exists in the game folder and will be replaced.\nMake a backup if you don't have one.\n\nContinue?", dst_mod.display()), Action::Start(op));
 			return;
 		}
-		// "Project folders" — into the project folder set now
 		if !compile && let Some(on) = self.sections {
 			apply_sections(&self.proj, on);
 		}
 		self.save_settings();
 		self.log.clear();
-		let _ = std::fs::write(log_path(), "\u{FEFF}");
 		self.tab = 1;
 		self.status = if compile { tr("Сборка…", "Building…").into() } else { tr("Декомпиляция…", "Decompiling…").into() };
 		let shared = Arc::new(Shared::default());
@@ -563,6 +580,10 @@ impl App {
 			let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| if compile { kjobs::compile(&o, &sink) } else { kjobs::decompile(&o, &sink) }));
 			if res.is_err() {
 				jobs::Sink::log(&sink, tr("✖ Внутренняя ошибка программы.", "✖ Internal program error."));
+				let lines = sink.shared.log.lock().unwrap().clone();
+				if let Some(p) = calvard_tool::error_log::save("CalvardTool", if compile { tr("сборка", "build") } else { tr("разборка", "decompile") }, tr("внутренняя ошибка", "internal error"), &lines, true) {
+					jobs::Sink::log(&sink, &lformat!("Журнал: {}", "Log: {}", p.display()));
+				}
 			}
 			let cancelled = sink.shared.cancel.load(Ordering::SeqCst);
 			if cancelled {
@@ -584,8 +605,8 @@ impl App {
 			if !cancelled && start.elapsed().as_secs() >= 10 {
 				let what = if compile { tr("сборка", "build") } else { tr("декомпиляция", "decompile") };
 				let text = match &res {
-					Ok(s) => lformat!("Готово: успешно {}, ошибок {}{}", "Done: {} ok, {} errors{}", s.ok, s.failed, if s.warnings > 0 { lformat!(", предупреждений {}", ", {} warnings", s.warnings) } else { String::new() }),
-					Err(_) => tr("Внутренняя ошибка программы — см. журнал", "Internal program error, see the log").into(),
+					Ok(s) => trf!("Готово: успешно {}, ошибок {}{}", "Done: {} succeeded, {} failed{}", s.ok, s.failed, if s.warnings > 0 { trf!(", предупреждений {}", ", {} warnings", s.warnings) } else { String::new() }),
+					Err(_) => tr("Внутренняя ошибка программы — см. журнал", "Internal program error — see the log").into(),
 				};
 				crate::gui_common::notify_done(&lformat!("CalvardTool: {what} завершена", "CalvardTool: {what} finished"), &text);
 			}
@@ -608,10 +629,10 @@ impl App {
 		}
 		let (d, t) = (sh.done.load(Ordering::SeqCst), sh.total.load(Ordering::SeqCst));
 		if t > 0 && !sh.finished.load(Ordering::SeqCst) {
-			let what = if self.op == Some(Op::Compile) { tr("Сборка", "Building") } else { tr("Декомпиляция", "Decompiling") };
-			let left = if d >= 3 && d < t { lformat!(" · осталось {}", " · {} left", crate::calvard_pick::fmt_time(self.op_start.elapsed().as_secs_f64() / d as f64 * (t - d) as f64)) } else { String::new() };
+			let what = if self.op == Some(Op::Compile) { tr("Сборка", "Build") } else { tr("Декомпиляция", "Decompiling") };
+			let left = if d >= 3 && d < t { trf!(" · осталось {}", " · {} left", crate::calvard_pick::fmt_time(self.op_start.elapsed().as_secs_f64() / d as f64 * (t - d) as f64)) } else { String::new() };
 			let cur = sh.current.lock().unwrap().clone();
-			self.status = lformat!("{what}: {d} из {t} файлов{left}{}", "{what}: {d} of {t} files{left}{}", if cur.is_empty() { String::new() } else { format!(" · {cur}") });
+			self.status = trf!("{what}: {d} из {t} файлов{left}{}", "{what}: {d} of {t} files{left}{}", if cur.is_empty() { String::new() } else { format!(" · {cur}") });
 		}
 		if sh.finished.load(Ordering::SeqCst) {
 			let cancelled = sh.cancel.load(Ordering::SeqCst);
@@ -619,19 +640,19 @@ impl App {
 			if !check.is_empty() {
 				let mut list: Vec<String> = check.iter().take(12).map(|s| format!("· {s}")).collect();
 				if check.len() > 12 {
-					list.push(lformat!("… и ещё {} (все — в журнале)", "… and {} more (all of them are in the log)", check.len() - 12));
+					list.push(trf!("… и ещё {} (все — в журнале)", "… and {} more (all in the log)", check.len() - 12));
 				}
-				self.dialog = Dialog::Ask(lformat!("В переводе сломаны служебные коды или подстановки — {}. Игра может показать не то или упасть.\n\n{}\n\nИсправьте их (подробно — вкладка «Проверки» Сверки) или соберите всё равно.\n\nСобрать всё равно?", "Service codes or placeholders are broken in the translation: {}. The game may show the wrong text or crash.\n\n{}\n\nFix them (details are in the Checks tab of CalvardCompare) or build anyway.\n\nBuild anyway?", check.len(), list.join("\n")), Action::ForceBuild);
+				self.dialog = Dialog::Ask(trf!("В переводе сломаны служебные коды или подстановки — {}. Игра может показать не то или упасть.\n\n{}\n\nИсправьте их (подробно — вкладка «Проверки» Сверки) или соберите всё равно.\n\nСобрать всё равно?", "The translation has broken control codes or substitutions — {}. The game may show the wrong text or crash.\n\n{}\n\nFix them (details — the “Checks” tab of Compare) or build anyway.\n\nBuild anyway?", check.len(), list.join("\n")), Action::ForceBuild);
 			}
 			let refused = !cancelled && self.log.iter().any(|l| l.text.trim_start().starts_with('✖')) && !self.log.iter().any(|l| matches!(l.kind, Kind::Done));
 			self.status = if cancelled {
 				tr("Остановлено", "Stopped").into()
 			} else if refused {
-				tr("Не выполнено — причина в журнале", "Not done: see the log for the reason").into()
+				tr("Не выполнено — причина в журнале", "Not done — the reason is in the log").into()
 			} else if self.op == Some(Op::Compile) {
 				tr("Сборка завершена", "Build finished").into()
 			} else {
-				tr("Декомпиляция завершена — правьте файлы в папке проекта", "Decompile finished: edit the files in the project folder").into()
+				tr("Декомпиляция завершена — правьте файлы в папке проекта", "Decompiling finished — edit the files in the project folder").into()
 			};
 			if !cancelled && !refused {
 				self.last_done = self.op;
@@ -655,12 +676,13 @@ impl App {
 	/// The File mask field, shared by both tabs.
 	///
 	/// Поле «Маска файлов»: общее для обеих вкладок.
+	#[allow(dead_code)]
 	fn mask_field(&mut self, ui: &mut egui::Ui, p: &Pal, mr: Rect, busy: bool) {
 		let mut r = ui.new_child(egui::UiBuilder::new().max_rect(mr));
 		r.painter().rect(mr, 8, p.surface, Stroke::new(1.0_f32, p.div), StrokeKind::Inside);
 		let mut cr = r.new_child(egui::UiBuilder::new().max_rect(mr.shrink2(Vec2::new(10.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
 		let mut on = self.mask_on;
-		if checkbox(&mut cr, p, &mut on, "", 16.0, f_body(13.0)).on_hover_text(if on { tr("Маска включена — снять: все файлы", "The mask is on; untick for all files") } else { tr("Маска выключена — все файлы; поставить: только файлы по маске", "The mask is off: all files; tick for only the files that match the mask") }).changed() && !busy {
+		if checkbox(&mut cr, p, &mut on, "", 16.0, f_body(13.0)).on_hover_text(if on { tr("Маска включена — снять: все файлы", "Mask is on — untick: all files") } else { tr("Маска выключена — все файлы; поставить: только файлы по маске", "Mask is off — all files; tick: only files matching the mask") }).changed() && !busy {
 			self.mask_on = on;
 			self.save_settings();
 		}
@@ -669,7 +691,7 @@ impl App {
 		}
 		let resp = cr
 			.add(egui::TextEdit::singleline(&mut self.mask).frame(false).font(f_body(13.0)).desired_width(mr.width() - 52.0).interactive(!busy && self.mask_on).hint_text(tr("все файлы", "all files")).margin(egui::Margin::ZERO))
-			.on_hover_text(tr("Только эти файлы, через запятую: c0100, t_item, c01*\nПусто — все файлы", "Only these files, comma-separated: c0100, t_item, c01*\nEmpty means all files"));
+			.on_hover_text(tr("Только эти файлы, через запятую: c0100, t_item, c01*\nПусто — все файлы", "Only these files, comma-separated: c0100, t_item, c01*\nEmpty — all files"));
 		if resp.lost_focus() {
 			self.save_settings();
 		}
@@ -685,7 +707,7 @@ impl App {
 		let mut y = full.min.y + 18.0;
 
 		y -= 8.0;
-		if page_tabs(ui, &p, x0, x1, y, &[tr("Разборка", "Decompile"), tr("Сборка", "Building")], &mut self.page) {
+		if page_tabs(ui, &p, x0, x1, y, &[tr("Разборка", "Decompile"), tr("Сборка", "Build"), tr("Шрифт из .ttf", "Font from .ttf")], &mut self.page) {
 			self.save_settings();
 		}
 		{
@@ -693,6 +715,9 @@ impl App {
 			if theme_button(&mut r, &p, 26.0).clicked() {
 				self.pal = Pal::get(!self.pal.dark);
 				apply_visuals(ctx, &self.pal);
+				self.save_settings();
+			}
+			if lang_button(&mut r, &p, 26.0) {
 				self.save_settings();
 			}
 		}
@@ -704,22 +729,42 @@ impl App {
 			ui.painter().galley(Pos2::new(x, y), ui.fonts(|f| f.layout_job(caps_job(t, c))), c);
 		};
 		let det = self.detected();
-		if self.page == 0 {
+		if self.page == 2 {
+			let (ny, job, changed) = ttf_page(ui, &p, x0, w, y, &mut self.ttf, &TTF_KIND, busy);
+			if changed {
+				self.save_settings();
+			}
+			match job {
+				Some(Ok(j)) => {
+					self.save_settings();
+					self.tab = 1;
+					self.status = tr("Шрифт делается…", "Making the font…").into();
+					self.push_log(&trf!("Шрифт из .ttf: {} + {}", "Font from .ttf: {} + {}", j.font.display(), j.ttf.display()), Kind::Start);
+					self.ttf.spawn(ctx, move || ttf_job(j));
+				}
+				Some(Err(e)) => {
+					self.status = e.clone();
+					self.flash(&e);
+				}
+				None => {}
+			}
+			y = ny - bh - 14.0;
+		} else if self.page == 0 {
 			caption(ui, x0, y, tr("Папка игры или файлы", "Game folder or files"), p.muted);
 			let (right, rc) = if let Some(g) = sel_game(self.game_sel) {
-				(lformat!("Выбрано вручную: {}", "Chosen manually: {}", g.name()), p.accent)
+				(trf!("Выбрано вручную: {}", "Chosen manually: {}", g.name()), p.accent)
 			} else if let Some(g) = det {
-				(lformat!("Определено по папке: {}", "Detected from the folder: {}", g.name()), p.accent)
+				(trf!("Определено по папке: {}", "Detected from the folder: {}", g.name()), p.accent)
 			} else if !self.src.trim().is_empty() {
-				(tr("Игра не определена — будет Trails beyond the Horizon", "Game not detected: Trails beyond the Horizon will be used").to_string(), p.muted)
+				(tr("Игра не определена — будет Trails beyond the Horizon", "Game not detected — Trails beyond the Horizon will be used").to_string(), p.muted)
 			} else {
-				(tr("Игра определится по папке: kuro.exe — Daybreak, kuro2.exe — Daybreak II, иначе Horizon", "The game is detected from the folder: kuro.exe is Daybreak, kuro2.exe is Daybreak II, otherwise Horizon").to_string(), p.muted)
+				(tr("Игра определится по папке: kuro.exe — Daybreak, kuro2.exe — Daybreak II, иначе Horizon", "The game is detected from the folder: kuro.exe — Daybreak, kuro2.exe — Daybreak II, otherwise Horizon").to_string(), p.muted)
 			};
 			ui.painter().text(Pos2::new(x1, y + 6.0), Align2::RIGHT_CENTER, right, f_body(11.5), rc);
 			y += label_h + 5.0;
 			let empty = self.src.trim().is_empty();
 			let mut r = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(x0, y), Vec2::new(w, 38.0))));
-			let (_, browse, _) = path_field(&mut r, &p, "src", &mut self.src, 38.0, tr("Перетащите сюда папку игры — или нажмите «Обзор…»", "Drop the game folder here, or click 'Browse…'"), tr("Обзор…", "Browse…"), empty, !busy);
+			let (_, browse, _) = path_field(&mut r, &p, "src", &mut self.src, 38.0, tr("Перетащите сюда папку игры — или нажмите «Обзор…»", "Drop the game folder here — or click “Browse…”"), tr("Обзор…", "Browse…"), empty, !busy);
 			if browse {
 				let (dir, _) = self.sources();
 				if let Some(d) = pick_folder(&dir.to_string_lossy()) {
@@ -731,7 +776,7 @@ impl App {
 			}
 			y += 38.0 + 12.0;
 
-			caption(ui, x0, y, tr("Куда сохранять для правки", "Project folder (for editing)"), p.muted);
+			caption(ui, x0, y, tr("Куда сохранять для правки", "Where to save for editing"), p.muted);
 			let mut r = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(x0, y + label_h + 5.0), Vec2::new(w, 36.0))));
 			let (_, clicked, _) = path_field(&mut r, &p, "proj", &mut self.proj, 36.0, "", tr("Обзор…", "Browse…"), false, !busy);
 			if clicked
@@ -741,37 +786,33 @@ impl App {
 				}
 			y += label_h + 5.0 + 36.0 + 12.0;
 
-			let cw = (w - 28.0) / 3.0;
+			let cw = (w - 14.0) / 2.0;
 			caption(ui, x0, y, tr("Игра", "Game"), p.muted);
-			caption(ui, x0 + cw + 14.0, y, tr("Маска файлов", "File mask"), p.muted);
-			caption(ui, x0 + 2.0 * (cw + 14.0), y, tr("Что разбирать", "What to decompile"), p.muted);
+			caption(ui, x0 + cw + 14.0, y, tr("Что разбирать", "What to decompile"), p.muted);
 			let fy = y + label_h + 5.0;
 			{
 				let mut r = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(x0, fy), Vec2::new(cw, 36.0))));
-				// no game change while decompiling or building: each game has its own project and output folders
 				if busy {
 					r.disable();
 				}
-				let items: Vec<String> = game_items().iter().map(|s| s.to_string()).collect();
+				let items: Vec<String> = game_items().iter().map(|s| trc(s).to_string()).collect();
 				let old = self.game_sel;
 				if combo(&mut r, &p, "game", &items, &mut self.game_sel, cw, 36.0, 8, f_body(13.5)) && busy {
-					// the list was open before the start — ignore the choice
 					self.game_sel = old;
 				} else if self.game_sel != old {
 					self.on_game_changed(old);
 					if let Some(g) = sel_game(self.game_sel) {
-						self.flash(&lformat!("Папки проекта и сборки — для {}", "Project and output folders: for {}", g.name()));
+						self.flash(&trf!("Папки проекта и сборки — для {}", "Project and build folders — for {}", g.name()));
 					}
 				}
 			}
-			self.mask_field(ui, &p, Rect::from_min_size(Pos2::new(x0 + cw + 14.0, fy), Vec2::new(cw, 36.0)), busy);
 			{
 				let has = self.src_dir().is_some();
 				let t = match self.sel_items() {
-					Some(v) => lformat!("Файлы: {} из {}", "Files: {} of {}", v.iter().filter(|i| i.on).count(), v.len()),
+					Some(v) => trf!("Файлы: {} из {}", "Files: {} of {}", v.iter().filter(|i| i.on).count(), v.len()),
 					None => tr("Файлы…", "Files…").to_string(),
 				};
-				let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(x0 + 2.0 * (cw + 14.0), fy), Vec2::new(cw, 36.0))));
+				let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(x0 + cw + 14.0, fy), Vec2::new(cw, 36.0))));
 				if small_button(&mut bu, &p, &t, Some("check"), 36.0, has && !busy, p.accent).on_hover_text(tr("Выбрать галочками, что разбирать", "Tick what to decompile")).clicked() {
 					self.open_pick(false, ctx);
 				}
@@ -783,14 +824,14 @@ impl App {
 			});
 			let title = if self.op == Some(Op::Decompile) { tr("Декомпиляция…", "Decompiling…") } else if dec_part.is_some() { tr("Декомпилировать выбранное", "Decompile selected") } else { tr("Декомпилировать всё", "Decompile all") };
 			let subt = match dec_part {
-				Some((n, m)) => lformat!("{n} из {m} → папка проекта", "{n} of {m} → project folder"),
-				None => tr("папка игры → папка для правки", "game folder → project folder").to_string(),
+				Some((n, m)) => trf!("{n} из {m} → папка проекта", "{n} of {m} → project folder"),
+				None => tr("папка игры → папка для правки", "game folder → editing folder").to_string(),
 			};
 			if action_button(ui, &p, Rect::from_min_size(Pos2::new(x0, y), Vec2::new(w, bh)), "dec", "archive", title, &subt, busy, self.op == Some(Op::Decompile), prog) {
 				self.start(Op::Decompile, ctx, false);
 			}
 		} else {
-			caption(ui, x0, y, tr("Папка для сборки", "Project folder (to build)"), p.muted);
+			caption(ui, x0, y, tr("Папка для сборки", "Build folder"), p.muted);
 			let mut r = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(x0, y + label_h + 5.0), Vec2::new(w, 36.0))));
 			let (_, clicked, _) = path_field(&mut r, &p, "proj", &mut self.proj, 36.0, "", tr("Обзор…", "Browse…"), false, !busy);
 			if clicked
@@ -800,7 +841,7 @@ impl App {
 				}
 			y += label_h + 5.0 + 36.0 + 12.0;
 
-			caption(ui, x0, y, tr("Куда сохранять собранное", "Output folder"), p.muted);
+			caption(ui, x0, y, tr("Куда сохранять собранное", "Where to save the build"), p.muted);
 			let mut r = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(x0, y + label_h + 5.0), Vec2::new(w, 36.0))));
 			let (_, clicked, _) = path_field(&mut r, &p, "out", &mut self.out, 36.0, "", tr("Обзор…", "Browse…"), false, !busy);
 			if clicked
@@ -811,16 +852,14 @@ impl App {
 			y += label_h + 5.0 + 36.0 + 12.0;
 
 			let c3 = 170.0;
-			let c4 = 170.0;
-			let c2 = w - c3 - c4 - 28.0;
-			caption(ui, x0, y, tr("Как собирать", "Build mode"), p.muted);
+			let c2 = w - c3 - 14.0;
+			caption(ui, x0, y, tr("Как собирать", "How to build"), p.muted);
 			let mod_alpha = if self.mode == 1 { 1.0 } else { 0.45 };
 			caption(ui, x0 + c2 + 14.0, y, tr("Имя мода", "Mod name"), p.muted.gamma_multiply(mod_alpha));
-			caption(ui, x0 + c2 + c3 + 28.0, y, tr("Маска файлов", "File mask"), p.muted);
 			let fy = y + label_h + 5.0;
 			{
 				let mut r = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(x0, fy), Vec2::new(c2, 36.0))));
-				if segmented(&mut r, &p, "mode", &[tr("Пересобрать архивы игры", "Rebuild game archives"), tr("Одним модом в mods", "As one mod in mods")], &mut self.mode, Some(c2), 36.0, 8, f_body(13.5), &[tr("Каждая папка проекта — обратно в свой .p3a", "Each project folder goes back into its own .p3a"), tr("Все изменения в один mods\\<имя мода>.p3a", "All changes into one mods\\<mod name>.p3a")]) {
+				if segmented(&mut r, &p, "mode", &[tr("Пересобрать архивы игры", "Rebuild the game archives"), tr("Одним модом в mods", "As one mod in mods")], &mut self.mode, Some(c2), 36.0, 8, f_body(13.5), &[tr("Каждая папка проекта — обратно в свой .p3a", "Each project folder goes back into its own .p3a"), tr("Все изменения в один mods\\<имя мода>.p3a", "All changes into one mods\\<mod name>.p3a")]) {
 					self.save_settings();
 				}
 			}
@@ -829,17 +868,16 @@ impl App {
 				let mut r = ui.new_child(egui::UiBuilder::new().max_rect(mr));
 				let en = self.mode == 1 && !busy;
 				r.set_opacity(mod_alpha);
-				r.painter().rect(mr, 8, p.surface, Stroke::new(1.0, p.div), StrokeKind::Inside);
+				r.painter().rect(mr, 8, p.surface, Stroke::new(1.0_f32, p.div), StrokeKind::Inside);
 				let mut cr = r.new_child(egui::UiBuilder::new().max_rect(mr.shrink2(Vec2::new(12.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
 				let resp = cr.add(egui::TextEdit::singleline(&mut self.mod_name).frame(false).font(f_body(13.0)).desired_width(c3 - 24.0).interactive(en).margin(egui::Margin::ZERO));
 				if resp.lost_focus() {
 					self.save_settings();
 				}
 			}
-			self.mask_field(ui, &p, Rect::from_min_size(Pos2::new(x0 + c2 + c3 + 28.0, fy), Vec2::new(c4, 36.0)), busy);
 			y = fy + 36.0 + 18.0;
 			let title = if self.op == Some(Op::Compile) { tr("Сборка…", "Building…") } else { tr("Собрать", "Build") };
-			let subt = if self.mode == 0 { tr("Проект → изменённые архивы .p3a", "Project → changed .p3a archives").to_string() } else { lformat!("Проект → mods\\{}.p3a", "Project → mods\\{}.p3a", kjobs::mod_file_name(&self.mod_name)) };
+			let subt = if self.mode == 0 { tr("Проект → изменённые архивы .p3a", "Project → changed .p3a archives").to_string() } else { trf!("Проект → mods\\{}.p3a", "Project → mods\\{}.p3a", kjobs::mod_file_name(&self.mod_name)) };
 			if action_button(ui, &p, Rect::from_min_size(Pos2::new(x0, y), Vec2::new(w, bh)), "build", "package", title, &subt, busy, self.op == Some(Op::Compile), prog) {
 				self.start(Op::Compile, ctx, false);
 			}
@@ -850,10 +888,15 @@ impl App {
 			let row = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(w, 32.0));
 			let mut r = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
 			r.spacing_mut().item_spacing.x = 10.0;
-			if self.page == 1 {
-				if small_button(&mut r, &p, tr("Открыть собранное", "Open output"), Some("folder"), 32.0, true, p.text).clicked() {
+			if self.page == 2 {
+				if small_button(&mut r, &p, tr("Открыть папку шрифта", "Open font folder"), Some("folder"), 32.0, !self.ttf.font.trim().is_empty(), p.text).clicked() {
+					open_folder(&self.ttf.out_dir());
+					self.flash(tr("Открыта папка шрифта", "Font folder opened"));
+				}
+			} else if self.page == 1 {
+				if small_button(&mut r, &p, tr("Открыть собранное", "Open build"), Some("folder"), 32.0, true, p.text).clicked() {
 					open_folder(&self.out);
-					self.flash(tr("Открыта папка собранного", "Output folder opened"));
+					self.flash(tr("Открыта папка собранного", "Build folder opened"));
 				}
 			} else if small_button(&mut r, &p, tr("Открыть проект", "Open project"), Some("folder"), 32.0, true, p.text).clicked() {
 				open_folder(&self.proj);
@@ -864,7 +907,7 @@ impl App {
 				&& let Some(s) = &self.shared {
 					s.cancel.store(true, Ordering::SeqCst);
 				}
-			let tip = if paused { tr("Продолжить с того же места", "Continue from where it stopped") } else { tr("Приостановить: текущий файл доделается, следующий не начнётся", "Pause: the current file is finished, the next one does not start") };
+			let tip = if paused { tr("Продолжить с того же места", "Continue from the same place") } else { tr("Приостановить: текущий файл доделается, следующий не начнётся", "Pause: the current file is finished, the next one won't start") };
 			if small_button(&mut r, &p, if paused { tr("Продолжить", "Continue") } else { tr("Пауза", "Pause") }, Some(if paused { "play" } else { "pause" }), 32.0, busy, if paused { p.accent_strong } else { p.text }).on_hover_text(tip).clicked()
 				&& let Some(s) = &self.shared {
 					s.pause.store(!paused, Ordering::SeqCst);
@@ -873,7 +916,7 @@ impl App {
 			let bar_w = (left.min.x - 12.0 - x0).max(50.0);
 			let pr = prog.unwrap_or(if self.last_done.is_some() && !busy { 1.0 } else { 0.0 });
 			let txt = Rect::from_min_size(Pos2::new(x0, y + 2.0), Vec2::new(bar_w, 16.0));
-			paint_text_clipped(ui, Rect::from_min_max(txt.min, Pos2::new(txt.max.x - 60.0, txt.max.y)), if paused { tr("Пауза — нажмите «Продолжить»", "Paused: press Continue") } else { self.status.as_str() }, f_body(12.0), if paused { p.warn } else { p.muted }, Align2::LEFT_CENTER);
+			paint_text_clipped(ui, Rect::from_min_max(txt.min, Pos2::new(txt.max.x - 60.0, txt.max.y)), if paused { tr("Пауза — нажмите «Продолжить»", "Paused — click “Continue”") } else { ready_status(&self.status) }, f_body(12.0), if paused { p.warn } else { p.muted }, Align2::LEFT_CENTER);
 			let pct = if busy { format!("{}%", (pr * 100.0).round() as i32) } else if self.last_done.is_some() { tr("готово", "done").into() } else { String::new() };
 			ui.painter().text(Pos2::new(x0 + bar_w, txt.center().y), Align2::RIGHT_CENTER, pct, f_body(12.0), p.muted);
 			let bar = Rect::from_min_size(Pos2::new(x0, y + 22.0), Vec2::new(bar_w, 6.0));
@@ -886,7 +929,7 @@ impl App {
 
 		let bottom_h = 40.0;
 		let panel = Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x1, full.max.y - bottom_h));
-		ui.painter().rect(panel, 12, Color32::TRANSPARENT, Stroke::new(1.0, p.div), StrokeKind::Inside);
+		ui.painter().rect(panel, 12, Color32::TRANSPARENT, Stroke::new(1.0_f32, p.div), StrokeKind::Inside);
 		let head = Rect::from_min_size(panel.min, Vec2::new(panel.width(), 40.0));
 		{
 			let mut tx = head.min.x + 8.0;
@@ -894,6 +937,7 @@ impl App {
 				let tw = ui.fonts(|f| f.layout_no_wrap(t.to_string(), f_body(13.5), p.text).size().x) + 24.0;
 				let tr = Rect::from_min_size(Pos2::new(tx, head.center().y - 14.0), Vec2::new(tw, 28.0));
 				let resp = ui.interact(tr, ui.id().with(("tab", i)), Sense::click());
+				resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, self.tab == i, *t));
 				if self.tab == i {
 					ui.painter().rect_filled(tr, 7, p.sel);
 				} else if resp.hovered() {
@@ -905,8 +949,7 @@ impl App {
 				}
 				tx += tw + 4.0;
 			}
-			ui.painter().text(Pos2::new(head.max.x - 14.0, head.center().y), Align2::RIGHT_CENTER, tr("Настройки и журнал: CalvardTool.ini, CalvardTool.log", "Settings and log: CalvardTool.ini, CalvardTool.log"), f_body(12.0), p.muted);
-			ui.painter().line_segment([Pos2::new(panel.min.x + 1.0, head.max.y), Pos2::new(panel.max.x - 1.0, head.max.y)], Stroke::new(1.0, p.div));
+			ui.painter().line_segment([Pos2::new(panel.min.x + 1.0, head.max.y), Pos2::new(panel.max.x - 1.0, head.max.y)], Stroke::new(1.0_f32, p.div));
 		}
 		let body = Rect::from_min_max(Pos2::new(panel.min.x + 1.0, head.max.y + 1.0), Pos2::new(panel.max.x - 1.0, panel.max.y - 1.0));
 		if self.tab == 1 {
@@ -922,8 +965,8 @@ impl App {
 
 		let br = Rect::from_min_max(Pos2::new(x0, full.max.y - bottom_h), Pos2::new(x1, full.max.y));
 		let left = match sel_game(self.game_sel).or(det) {
-			Some(g) => lformat!("Папки проекта и сборки — для {}", "Project and output folders: for {}", g.name()),
-			None => tr("Перед сборкой сохраните оригиналы игры копией", "Back up the game's originals before building").to_string(),
+			Some(g) => trf!("Папки проекта и сборки — для {}", "Project and build folders — for {}", g.name()),
+			None => tr("Перед сборкой сохраните оригиналы игры копией", "Before building, keep a copy of the game originals").to_string(),
 		};
 		let lg = ui.painter().layout_no_wrap(left, f_body(12.0), p.muted);
 		let lw = lg.size().x;
@@ -936,15 +979,6 @@ impl App {
 				self.flash = None;
 			}
 		}
-		let mut r = ui.new_child(egui::UiBuilder::new().max_rect(br).layout(egui::Layout::right_to_left(egui::Align::Center)));
-		if small_button(&mut r, &p, if ui_en() { "RU" } else { "EN" }, Some("languages"), 26.0, true, p.text).on_hover_text(tr("Switch to English", "Переключить на русский")).clicked() {
-			let idle = self.status == tr("Готов к работе", "Ready");
-			UI_EN.store(!ui_en(), std::sync::atomic::Ordering::Relaxed);
-			self.save_settings();
-			if idle {
-				self.status = tr("Готов к работе", "Ready").into();
-			}
-		}
 
 	}
 
@@ -953,14 +987,19 @@ impl App {
 		let inner = r.shrink2(Vec2::new(20.0, 16.0));
 		let mut c = ui.new_child(egui::UiBuilder::new().max_rect(inner));
 		egui::ScrollArea::vertical().id_salt("help").auto_shrink([false, false]).show(&mut c, |ui| {
-			ui.label(egui::RichText::new(tr("CalvardTool — декомпиляция и сборка The Legend of Heroes: Trails through Daybreak, Daybreak II, Trails beyond the Horizon. Игра определяется сама по папке (kuro.exe, kuro2.exe…) или выберите её в списке «Игра» — у каждой игры свои папки проекта.", "CalvardTool decompiles and builds The Legend of Heroes: Trails through Daybreak, Daybreak II and Trails beyond the Horizon. The game is detected from the folder (kuro.exe, kuro2.exe…), or choose it in the 'Game' list. Each game has its own project folders.")).font(f_body(14.0)).color(p.muted));
+			ui.label(egui::RichText::new(tr("CalvardTool — декомпиляция и сборка The Legend of Heroes: Trails through Daybreak, Daybreak II, Trails beyond the Horizon. Игра определяется сама по папке (kuro.exe, kuro2.exe…) или выберите её в списке «Игра» — у каждой игры свои папки проекта.", "CalvardTool — decompiling and building The Legend of Heroes: Trails through Daybreak, Daybreak II, Trails beyond the Horizon. The game is detected from the folder (kuro.exe, kuro2.exe…), or pick it in the “Game” list — each game has its own project folders.")).font(f_body(14.0)).color(p.muted));
 			ui.add_space(14.0);
 			let cards = [
-				(tr("1 · Папка игры или файлы", "1 · Game folder or files"), tr("«Обзор…» → папка игры или русификатора (или перетащите её в окно). Программа просканирует её и откроет окно «Что разбирать»: отметьте галочками нужное. Открыть окно снова — кнопка «Файлы» справа. «Маска файлов» — только нужные файлы: c0100, t_item, c01* (пусто — все).", "'Browse…' → the game folder or a translation mod's folder (or drop it on the window). The program scans it and opens the 'What to decompile' window: tick what you need. To reopen that window, use the 'Files' button on the right. 'File mask' limits the work to specific files: c0100, t_item, c01* (empty means all).")),
-				(tr("2 · Декомпилировать", "2 · Decompile"), tr("Разбирается то, что отмечено, — в «Куда сохранять для правки»: диалоги в .json, таблицы в .xlsx (без текста — в .json), текстуры в .png или .dds (формат — на втором шаге окна «Что разбирать»). Уже изменённые вами файлы не перезаписываются.", "The ticked items are unpacked into the 'Project folder': dialogues to .json, tables to .xlsx (textless ones to .json), textures to .png or .dds (the format is chosen in the second step of 'What to decompile'). Files you have already edited are not overwritten.")),
-				(tr("3 · Собрать", "3 · Build"), tr("Откроется окно «Что собрать» — отметьте папки, видно, где сколько изменено. Собираются только изменённые файлы — в «Куда сохранять собранное». Скопируйте собранное в папку игры с заменой (оригиналы сохраните).", "The 'What to build' window opens: tick the folders and see how many files changed in each. Only changed files are built, into the 'Output folder'. Copy the result into the game folder, replacing the files (keep the originals).")),
+				(tr("1 · Папка игры или файлы", "1 · Game folder or files"), tr("«Обзор…» → папка игры или русификатора (или перетащите её в окно). Программа просканирует её и откроет окно «Что разбирать»: отметьте галочками нужное. Открыть окно снова — кнопка «Файлы» справа.", "“Browse…” → the game folder or a translation patch folder (or drag it into the window). The program scans it and opens the “What to decompile” window: tick what you need. To open the window again — the “Files” button on the right.")),
+				(tr("2 · Декомпилировать", "2 · Decompile"), tr("Разбирается то, что отмечено, — в «Куда сохранять для правки»: диалоги в .json, таблицы в .xlsx (без текста — в .json), текстуры в .png или .dds (формат — на втором шаге окна «Что разбирать»). Уже изменённые вами файлы не перезаписываются.", "What is ticked is decompiled into “Where to save for editing”: dialogue to .json, tables to .xlsx (without text — to .json), textures to .png or .dds (the format is chosen on the second step of the “What to decompile” window). Files you have already changed are not overwritten.")),
+				(tr("3 · Собрать", "3 · Build"), tr("Откроется окно «Что собрать» — отметьте папки, видно, где сколько изменено. Собираются только изменённые файлы — в «Куда сохранять собранное». Скопируйте собранное в папку игры с заменой (оригиналы сохраните).", "The “What to build” window opens — tick folders; it shows how much is changed where. Only changed files are built, into “Where to save the build”. Copy the build into the game folder, replacing the files (keep the originals).")),
 			];
-			let cards = if self.page == 0 { &cards[..2] } else { &cards[2..] };
+			let ttf_card = [ttf_help()];
+			let cards = match self.page {
+				0 => &cards[..2],
+				1 => &cards[2..],
+				_ => &ttf_card[..],
+			};
 			let n = cards.len() as f32;
 			let cw = (ui.available_width() - (n - 1.0) * 12.0) / n;
 			let h = cards
@@ -975,7 +1014,7 @@ impl App {
 			let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
 			for (i, (t, txt)) in cards.iter().enumerate() {
 				let cr = Rect::from_min_size(Pos2::new(row.min.x + i as f32 * (cw + 12.0), row.min.y), Vec2::new(cw, h));
-				ui.painter().rect(cr, 10, Color32::TRANSPARENT, Stroke::new(1.0, p.div), StrokeKind::Inside);
+				ui.painter().rect(cr, 10, Color32::TRANSPARENT, Stroke::new(1.0_f32, p.div), StrokeKind::Inside);
 				ui.painter().text(Pos2::new(cr.min.x + 14.0, cr.min.y + 20.0), Align2::LEFT_CENTER, *t, f_semi(15.0), p.accent);
 				let mut job = egui::text::LayoutJob::single_section(txt.to_string(), egui::TextFormat { font_id: f_body(13.5), color: p.text, line_height: Some(20.0), ..Default::default() });
 				job.wrap.max_width = cw - 28.0;
@@ -1013,21 +1052,45 @@ impl App {
 			}
 		}).middle_scroll(&c);
 		if n == 0 {
-			ui.painter().text(r.center(), Align2::CENTER_CENTER, tr("Журнал пуст — запустите декомпиляцию или сборку", "The log is empty: run a decompile or a build"), f_body(13.0), p.muted);
+			ui.painter().text(r.center(), Align2::CENTER_CENTER, tr("Журнал пуст — запустите декомпиляцию или сборку", "The log is empty — start decompiling or building"), f_body(13.0), p.muted);
 		}
 	}
 }
 
 impl eframe::App for App {
 	fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+		fit_min_size(ctx, [900.0, 640.0]);
+		theme_frame(ctx, &mut self.pal);
 		self.poll();
+		if let Some(r) = self.ttf.poll() {
+			match r {
+				Ok(m) => {
+					self.status = m.clone();
+					self.push_log(&m, Kind::Done);
+				}
+				Err(e) => {
+					self.status = tr("Шрифт не сделан — причина в журнале", "Font not made — the reason is in the log").into();
+					self.push_log(&format!("✖ {e}"), Kind::Warn);
+				}
+			}
+		}
 		if self.first_frame {
 			self.first_frame = false;
 		}
 		let p = self.pal;
 		let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
 		let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-		if !dropped.is_empty() && self.shared.is_none() {
+		if !dropped.is_empty() && self.page == 2 {
+			for d in &dropped {
+				let v = d.display().to_string();
+				match d.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref() {
+					Some("ttf" | "otf" | "ttc") => self.ttf.ttf = v,
+					Some("png") if TTF_KIND.atlas => self.ttf.atlas = v,
+					_ => self.ttf.font = v,
+				}
+			}
+			self.save_settings();
+		} else if !dropped.is_empty() && self.shared.is_none() {
 			self.src = dropped.iter().map(|x| x.display().to_string()).collect::<Vec<_>>().join("; ");
 			self.save_settings();
 			self.dec_sel = None;
@@ -1042,7 +1105,7 @@ impl eframe::App for App {
 				let r = ctx.screen_rect().shrink(8.0);
 				ui.painter().rect_filled(r, 12, p.bg.gamma_multiply(0.86));
 				dashed_rect(ui, r, p.accent);
-				ui.painter().text(r.center() - Vec2::new(0.0, 14.0), Align2::CENTER_CENTER, tr("Отпустите, чтобы указать папку игры", "Drop to set the game folder"), f_semi(26.0), p.accent);
+				ui.painter().text(r.center() - Vec2::new(0.0, 14.0), Align2::CENTER_CENTER, tr("Отпустите, чтобы указать папку игры", "Release to set the game folder"), f_semi(26.0), p.accent);
 				ui.painter().text(r.center() + Vec2::new(0.0, 18.0), Align2::CENTER_CENTER, tr("Папка игры целиком или файлы .p3a", "The whole game folder or .p3a files"), f_body(14.0), p.muted);
 			});
 		}
@@ -1073,7 +1136,7 @@ impl eframe::App for App {
 							self.sections = Some(pk.sections);
 							self.save_settings();
 							self.dec_sel = Some((pk.dir.clone(), pk.items));
-							self.flash(&lformat!("Выбрано для разборки: {n}", "Selected to decompile: {n}"));
+							self.flash(&trf!("Выбрано для разборки: {n}", "Selected for decompiling: {n}"));
 							if pk.then_start {
 								self.start(Op::Decompile, ctx, false);
 							}
@@ -1129,7 +1192,7 @@ fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
 ///
 /// Пунктирная рамка со скруглёнными углами (приближённо — по сторонам).
 fn dashed_rect(ui: &egui::Ui, r: Rect, c: Color32) {
-	let s = Stroke::new(2.0, c);
+	let s = Stroke::new(2.0_f32, c);
 	let p = ui.painter();
 	let k = 12.0;
 	let sides = [

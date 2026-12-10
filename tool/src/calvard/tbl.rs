@@ -124,8 +124,11 @@ pub(super) fn known_text_section(name: &str) -> bool {
 	})
 }
 
-/// A field marked in the schema as "always text" (third element "text"): never treat it as technical, even if
-/// its values look like codes (labels in capitals, years like S1208). Key: "Section.field".
+/// A field marked in the schema as "always text" (the third element of "text"): it is never treated as a service
+/// field, even if its values look like codes (labels in capitals). The key is "Section.field".
+///
+/// Поле, помеченное в схеме как «всегда текст» (третий элемент "text"): его не считать служебным, даже если
+/// значения похожи на коды (подписи заглавными буквами). Ключ — «Раздел.поле».
 pub(super) fn always_text(key: &str) -> bool {
 	let Some((sec, field)) = key.split_once('.') else { return false };
 	with_schemas(|db| {
@@ -190,7 +193,11 @@ fn read_cstr(d: &[u8], p: usize) -> Option<&str> {
 	Some(s)
 }
 
-/// A hyphenated title with a capital letter (Packard-360R) is a name, not a code.
+/// Names of models, files, scripts (chr0000_c15, a0000, se_k35003) are not text for translation.
+/// A hyphenated name with a capital letter (Packard-360R) is a name, not a code.
+///
+/// Имена моделей, файлов, скриптов (chr0000_c15, a0000, se_k35003) — это не текст для перевода.
+/// Название через дефис с заглавной буквой (Packard-360R) — имя, а не код.
 pub(super) fn identifier(s: &str) -> bool {
 	let name = s.contains('-') && !s.contains('_') && !s.contains('.') && s.bytes().any(|c| c.is_ascii_uppercase());
 	!name
@@ -267,7 +274,6 @@ pub(super) fn technical_set(rows: &[(String, String)]) -> std::collections::Hash
 				|| text.contains('_')
 				|| text.contains('.')
 				|| (text.len() <= 4 && text.bytes().all(|c| c.is_ascii_uppercase()))
-				// flags of capital letters and digits: EO7, 7OSEL
 				|| (text.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) && text.bytes().any(|c| c.is_ascii_digit()) && text.bytes().any(|c| c.is_ascii_uppercase())));
 		if code {
 			e.1 += 1;
@@ -370,8 +376,11 @@ fn cell(d: &calamine::Data) -> String {
 	}
 }
 
-/// Excel codes "_xHHHH_" -> characters. Excel and the workbook writer hide control characters this way ("_x000D_" is \r),
-/// and write real "_x000D_" text as "_x005F_x000D_"; the workbook reader does not decode them.
+/// Excel codes "_xHHHH_" -> characters. Excel and the workbook writer hide control characters this way
+/// ("_x000D_" is \r) and write real "_x000D_" text as "_x005F_x000D_"; the workbook reader doesn't decode them.
+///
+/// Коды Excel «_xHHHH_» -> символы. Excel и программа записи книг так прячут управляющие символы («_x000D_» — \r),
+/// а настоящий текст «_x000D_» записывают как «_x005F_x000D_»; программа чтения книг их не раскодирует.
 fn excel_unescape(s: &str) -> String {
 	if !s.contains("_x") {
 		return s.to_string();
@@ -380,13 +389,12 @@ fn excel_unescape(s: &str) -> String {
 	let mut out = String::with_capacity(s.len());
 	let mut i = 0;
 	while i < b.len() {
-		if b[i] == b'_' && i + 7 <= b.len() && b[i + 1] == b'x' && b[i + 6] == b'_' && b[i + 2..i + 6].iter().all(|c| c.is_ascii_hexdigit()) {
-			if let Some(c) = u32::from_str_radix(&s[i + 2..i + 6], 16).ok().and_then(char::from_u32) {
+		if b[i] == b'_' && i + 7 <= b.len() && b[i + 1] == b'x' && b[i + 6] == b'_' && b[i + 2..i + 6].iter().all(|c| c.is_ascii_hexdigit())
+			&& let Some(c) = u32::from_str_radix(&s[i + 2..i + 6], 16).ok().and_then(char::from_u32) {
 				out.push(c);
 				i += 7;
 				continue;
 			}
-		}
 		let ch = s[i..].chars().next().unwrap();
 		out.push(ch);
 		i += ch.len_utf8();
@@ -458,10 +466,6 @@ pub fn compile_checked(book: &[u8], orig: &[u8]) -> Result<(Vec<u8>, Vec<String>
 	let mut added: HashMap<String, u64> = HashMap::new();
 	for (id, text, pos, r) in rows {
 		if fields_at.get(&pos) != Some(&id) {
-			// workbook from an older schema: the field was dropped from translation because it is not text but a list
-			// of numbers (t_free_dungeon in Daybreak II, t_itemhelp and t_hollowcore in Horizon: an empty list points at
-			// another field's string, which is translated in its own field). Writing there would damage the data:
-			// the edit is skipped and logged
 			let field = id.rsplit('.').next().unwrap_or("");
 			let retired = id.split_once('#').is_some_and(|(sec, _)| {
 				fields_at.values().any(|v| v.starts_with(&format!("{sec}#"))) && !fields_at.values().any(|v| v.starts_with(&format!("{sec}#")) && v.ends_with(&format!(".{field}")))
@@ -469,7 +473,7 @@ pub fn compile_checked(book: &[u8], orig: &[u8]) -> Result<(Vec<u8>, Vec<String>
 			if retired {
 				let same = u64at(orig, pos).ok().and_then(|p| read_cstr(orig, p as usize)).is_some_and(|old| old == text || old.replace("\r\n", "\n") == text);
 				if !same {
-					skipped.push(lformat!("{id}: поле больше не переводится (это не текст) — правка «{text}» не попадёт в игру", "{id}: this field is no longer translated (it is not text), the edit \"{text}\" won't reach the game"));
+					skipped.push(lformat!("{id}: поле больше не переводится (это не текст) — правка «{text}» не попадёт в игру", "{id}: the field is no longer translated (it is not text): the edit \"{text}\" will not reach the game"));
 				}
 				continue;
 			}

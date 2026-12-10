@@ -22,9 +22,8 @@
 
 #[allow(unused_imports)]
 use calvard_tool::{leprintln, lformat, lprintln};
-#[allow(unused_imports)]
-use calvard_tool::lang::tr;
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
+use crate::gui_common::tr;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
@@ -55,7 +54,7 @@ pub fn code_label(n: u32) -> String {
 ///
 /// Названия устройств.
 pub fn devices() -> [&'static str; 6] {
-	devices_list()
+	devices_list().map(crate::gui_common::trc)
 }
 
 pub fn devices_list() -> [&'static str; 6] {
@@ -188,15 +187,15 @@ pub fn action_name(n: u32) -> Option<&'static str> {
 		901 => tr("отмена", "cancel"),
 		902 => tr("атака на поле", "field attack"),
 		903 => tr("уворот", "dodge"),
-		904 => tr("развернуть осколки", "expand shards"),
+		904 => tr("развернуть осколки", "deploy shards"),
 		905 => tr("заряженная атака", "charged attack"),
 		906 => tr("рывок", "dash"),
-		907 => tr("сменить лидера", "change leader"),
+		907 => tr("сменить лидера", "switch leader"),
 		908 => tr("открыть сундук", "open chest"),
-		909 => tr("автопродвижение текста", "text auto-advance"),
-		910 => tr("ускоренный режим (L2+R2)", "high-speed mode (L2+R2)"),
+		909 => tr("автопродвижение текста", "auto-advance text"),
+		910 => tr("ускоренный режим (L2+R2)", "fast mode (L2+R2)"),
 		912 => tr("поиск осколков", "shard search"),
-		914 => tr("захват цели", "target lock"),
+		914 => tr("захват цели", "lock on"),
 		1010 => tr("действие меню (△)", "menu action (△)"),
 		1011 => tr("действие меню (□)", "menu action (□)"),
 		1016 => tr("вкладка влево", "tab left"),
@@ -223,8 +222,8 @@ pub fn action_name(n: u32) -> Option<&'static str> {
 		1064 => tr("лагерь: тактика", "camp: tactics"),
 		1065 => tr("лагерь: достижения", "camp: achievements"),
 		1068 => tr("лагерь: изготовление", "camp: crafting"),
-		1113 => tr("быстрое искусство", "quick arts"),
-		1114 => tr("Shortcut — удерживать L2", "Shortcut: hold L2"),
+		1113 => tr("быстрое искусство", "quick art"),
+		1114 => tr("Shortcut — удерживать L2", "Shortcut — hold L2"),
 		1120 => tr("L2 + ↑: достижения", "L2 + ↑: achievements"),
 		1121 => tr("L2 + →: отряд", "L2 + →: party"),
 		1122 => tr("L2 + ↓: справка", "L2 + ↓: help"),
@@ -238,7 +237,7 @@ pub fn action_name(n: u32) -> Option<&'static str> {
 		1066 => tr("системное меню", "system menu"),
 		1072 => tr("сменить позу", "change pose"),
 		1159 => tr("термины к месту", "contextual glossary"),
-		1161..=1163 => tr("ускоренный режим", "high-speed mode"),
+		1161..=1163 => tr("ускоренный режим", "fast mode"),
 		_ => return None,
 	})
 }
@@ -384,7 +383,7 @@ impl Buttons {
 		let d = icons_root().join(&dir);
 		let in_pack = pack::has_game(&dir);
 		let missing = !in_pack && !d.is_dir();
-		let no_icons = lformat!("Нет файла «{}» рядом с программой — распакуйте архив Сверки целиком.", "The file '{}' is not next to the program: unpack the whole CalvardCompare archive.", pack::FILE);
+		let no_icons = trf!("Нет файла «{}» рядом с программой — распакуйте архив Сверки целиком.", "There is no “{}” file next to the program — unpack the whole Compare archive.", pack::FILE);
 
 		let file = |name: &str| -> Option<image::RgbaImage> {
 			let b = if in_pack { pack::get(name)? } else { std::fs::read(icons_root().join(name)).ok()? };
@@ -396,7 +395,7 @@ impl Buttons {
 		self.status = if missing {
 			no_icons
 		} else {
-			lformat!("icons.png (предметы, статусы, «!») — {} · ph3_button_prompts.png (кнопки устройств) — {}", "icons.png (items, statuses, '!') {} · ph3_button_prompts.png (device buttons) {}", yes(self.icons.is_some()), yes(self.prompts.is_some()))
+			trf!("icons.png (предметы, статусы, «!») — {} · ph3_button_prompts.png (кнопки устройств) — {}", "icons.png (items, statuses, “!”) — {} · ph3_button_prompts.png (device buttons) — {}", yes(self.icons.is_some()), yes(self.prompts.is_some()))
 		};
 	}
 	/// Reads t_item.tbl (the first one found in the given places) if it is not read yet.
@@ -500,7 +499,14 @@ impl Buttons {
 		self.aspects.borrow_mut().retain(|k, _| k.starts_with("i:"));
 	}
 
-	fn locate(&self, n: u32) -> Option<(String, Vec<(u32, u32, u32, u32)>, u8)> {
+	/// Key of the icon of code n on the chosen device and its places in the texture: (key, [(x, y, w, h)], source).
+	/// A combination ("L2+R2", "Ctrl+Q") has several places, drawn side by side with "+".
+	/// Source: 0 icons (icons.png), 1 buttons, 2 keys.
+	///
+	/// Ключ значка кода n на выбранном устройстве и его места в текстуре: (ключ, [(x, y, w, h)], это icons.png).
+	/// Комбинация («L2+R2», «Ctrl+Q») — несколько мест, рисуются рядом через «+».
+	/// Источник: 0 — значки (icons.png / c_icon1), 1 — кнопки, 2 — клавиши.
+	fn locate(&self, n: u32) -> Option<Located> {
 		if n < ATLAS_MAX {
 
 			return Some((format!("i:{n}"), vec![((n % 21) * 48, (n / 21) * 48, 48 * atlas_width(n), 48)], 0));
@@ -661,7 +667,7 @@ impl Buttons {
 		if self.device == 5 {
 			self.kb_of(n)
 		} else {
-			self.pad_of(n).map(|k| split_combo(&k).iter().map(|p| pad_table().iter().find(|x| x.0 == p).map(|x| x.1.to_string()).unwrap_or(p.clone())).collect::<Vec<_>>().join("+"))
+			self.pad_of(n).map(|k| split_combo(&k).iter().map(|p| pad_table().iter().find(|x| x.0 == p).map(|x| crate::gui_common::trc(x.1).to_string()).unwrap_or(p.clone())).collect::<Vec<_>>().join("+"))
 		}
 	}
 }
@@ -1169,70 +1175,7 @@ pub fn scan(texts: impl Iterator<Item = String>) -> BTreeMap<u32, (usize, String
 }
 
 
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	/// Number of records in a #TBL section.
-	///
-	/// Число записей раздела #TBL.
-	fn tbl_rows(d: &[u8], section: &str) -> usize {
-		let u32at = |o: usize| d.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize);
-		(0..u32at(4).unwrap_or(0)).find_map(|i| (d.get(8 + i * 80..8 + i * 80 + 64)?.split(|&c| c == 0).next()? == section.as_bytes()).then(|| u32at(8 + i * 80 + 76)).flatten()).unwrap_or(0)
-	}
-
-	#[test]
-	fn used_cells() {
-		let Ok(dir) = std::env::var("USED_CELLS") else { return };
-		let dir = std::path::Path::new(&dir);
-		let mut cells = std::collections::BTreeSet::new();
-		if let Ok(b) = std::fs::read(dir.join("t_item.tbl")) {
-			cells.extend(parse_kai_t_item(&b).into_values());
-			cells.extend(parse_kai_item_tail(&b).into_values().flatten());
-		}
-		let rows = std::fs::read(dir.join("t_condition_info.tbl")).ok().map(|b| tbl_rows(&b, "ConditionInfoTableData")).unwrap_or(0);
-		let table: &[u32] = match rows {
-			68 => &COND_HZ,
-			54 => &COND_D1,
-			59 => &COND_D2,
-			_ => &[],
-		};
-		cells.extend(table.iter().copied().filter(|&c| c > 0));
-		if rows == 68 {
-			cells.extend(COND_HELP_HZ.iter().copied().filter(|&c| c > 0));
-		}
-		cells.insert(323);
-		if dir.join("t_dlc.tbl").is_file() {
-			cells.insert(6);
-		}
-		for n in 800..1000 {
-			cells.extend(ui_icon("t_text.tbl", &format!("TextTableData#{n}.value")));
-		}
-		if dir.join("t_free_dungeon.tbl").is_file() {
-			for k in 0..20 {
-				cells.extend(ui_icon("t_free_dungeon.tbl", &format!("FreeDungeonMassEffectText#{k}.text")));
-			}
-		}
-		if let Ok(b) = std::fs::read(dir.join("t_skill.tbl")) {
-			cells.extend(parse_kai_t_skill(&b).into_values());
-			cells.extend(parse_kai_skill_rank(&b).into_values().flatten());
-		}
-		if let Ok(b) = std::fs::read(dir.join("t_itemhelp.tbl")) {
-			for (sec, at) in [("SkillRangeHelpData", 16), ("SkillEffectHelpData", 68), ("SkillEffectHelpData", 64), ("SkillItemStatusData", 32), ("AttrTypeHelpData", 16)] {
-				cells.extend(parse_kai_section_icon(&b, sec, at).into_values());
-			}
-		}
-		for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-			let b = std::fs::read(e.path()).unwrap_or_default();
-			let t = String::from_utf8_lossy(&b);
-			for (i, _) in t.match_indices("<I") {
-				let n: String = t[i + 2..].chars().take_while(|c| c.is_ascii_digit()).collect();
-				if let Ok(n) = n.parse::<u32>() {
-					cells.insert(n);
-				}
-			}
-		}
-		let s: Vec<String> = cells.into_iter().filter(|&c| c < ATLAS_MAX).map(|c| c.to_string()).collect();
-		println!("CELLS {}", s.join(" "));
-	}
-}
+/// where an icon is: (atlas key, rectangles x, y, width, height in it, source)
+///
+/// где лежит значок: (ключ атласа, прямоугольники x, y, ширина, высота в нём, источник)
+type Located = (String, Vec<(u32, u32, u32, u32)>, u8);

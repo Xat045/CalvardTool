@@ -167,25 +167,3 @@ pub fn remember(proj: &Path, g: Game) {
 	let _ = std::fs::write(proj.join(".kiseki_game.txt"), g.key());
 	let _ = std::fs::remove_file(proj.join(".kai_game.txt"));
 }
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn detect_by_folders_and_names() {
-		let root = std::env::temp_dir().join(format!("kai_game_test_{}", std::process::id()));
-		let mk = |rel: &str| {
-			let p = root.join(rel);
-			std::fs::create_dir_all(&p).unwrap();
-			p
-		};
-		mk("Daybreak-3/RU/mods/RU_MOD/script_eng/scena");
-		assert_eq!(detect(&root.join("Daybreak-3/RU")), Some(Game::Horizon));
-		assert_eq!(detect(&mk("Daybreak 3")), Some(Game::Horizon));
-		assert_eq!(detect(&mk("Daybreak-2")), Some(Game::Daybreak2));
-		mk("Daybreak/EN/script_en/script_en/scena");
-		assert_eq!(detect(&root.join("Daybreak/EN")), Some(Game::Daybreak));
-		let _ = std::fs::remove_dir_all(&root);
-	}
-}

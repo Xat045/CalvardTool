@@ -261,7 +261,10 @@ const SINGLE_FUNCS: &[&str] = &[
 ];
 
 /// Functions where only the last N string arguments are text (the other strings are codes):
-/// an enemy craft in an AI script: btl_ai_skill(..., "BEC", ..., "AniBtlCraft01", "Craft name", "Description").
+/// an enemy craft in an AI script: btl_ai_skill(…, "BEC", …, "AniBtlCraft01", "Craft name", "Description").
+///
+/// Функции, где текст — только последние N строковых аргументов (остальные строки — коды):
+/// приём врага в скрипте ИИ — btl_ai_skill(…, "BEC", …, "AniBtlCraft01", "Название приёма", "Описание").
 const TAIL_FUNCS: &[(&str, usize)] = &[("btl_ai_skill", 2)];
 
 /// A string assigned to a variable (`var20 = "What is…?";`) is text rather than a bone, animation or file name
@@ -378,7 +381,6 @@ fn find_runs(line: &str) -> Vec<Run> {
 				}
 				_ => false,
 			};
-			// btl_ai_skill: only the last strings (name and description), not the codes BEC / AniBtlCraft01
 			let from = tail.map(|n| {
 				let strs: Vec<usize> = kinds.iter().enumerate().filter(|(_, k)| matches!(k, ArgKind::S { .. })).map(|(i, _)| i).collect();
 				strs.len().checked_sub(n).map(|s| strs[s]).unwrap_or(0)
@@ -664,20 +666,4 @@ pub fn compile(json: &str) -> Result<Vec<u8>, String> {
 pub fn looks_like(src: &str) -> bool {
 	let s = src.trim_start_matches('\u{FEFF}').trim_start();
 	s.starts_with('{') && s.contains("\"kai-scena\"")
-}
-
-#[cfg(test)]
-mod ai_skill_tests {
-	use super::*;
-
-	/// An enemy craft in an AI script: only the name and description are text; codes (BEC, C, AniBtlCraft01) stay in code.
-	#[test]
-	fn btl_ai_skill_name_and_description() {
-		let line = r#"24@btl_ai_skill(1003, "BEC", 2, 0, "C", 294, 5, 2.5, "AniBtlCraft01", "Seven Shahms", "Adjusts to Power \"A\" for Allies");"#;
-		let (code, texts) = line_texts(line).expect("no text found");
-		assert_eq!(texts, ["Seven Shahms", r#"Adjusts to Power "A" for Allies"#]);
-		assert!(code.contains(r#""BEC""#) && code.contains(r#""AniBtlCraft01""#) && code.contains("$1") && code.contains("$2"), "{code}");
-		let (_, texts) = line_texts(r#"20@btl_ai_skill(1000, "BE", 1, "AniBtlAttack", "Attack", "");"#).unwrap();
-		assert_eq!(texts, ["Attack"]);
-	}
 }

@@ -24,7 +24,6 @@
 - [Командная строка](#командная-строка)
 - [Сборка из исходников](#сборка-из-исходников)
 - [Авторы](#авторы)
-- [Лицензия](#лицензия)
 
 ## Скриншоты
 
@@ -34,15 +33,9 @@ CalvardTool:
 
 ![Выбор файлов для разборки](docs/screenshot_tool_files.jpg)
 
-![Выбор формата файлов: текстуры, таблицы, файлы без текста](docs/screenshot_tool_format.jpg)
-
-![Выбор структуры папок проекта](docs/screenshot_tool_folders.jpg)
-
 CalvardCompare:
 
 ![Сравнение двух языков по строкам](docs/screenshot_compare.jpg)
-
-![Японский текст рядом с переводом, переключается кнопками JP | EN](docs/screenshot_compare_jp.jpg)
 
 ![Проверки перевода](docs/screenshot_checks.jpg)
 
@@ -223,8 +216,6 @@ CalvardCompare <английская папка> <русская папка> <с
 
 Нужны Windows, [Rust](https://rustup.rs) и Visual Studio Build Tools с Windows SDK. Версия компилятора указана в `rust-toolchain.toml`.
 
-В исходниках есть комментарии на английском и русском: что делает каждая часть кода.
-
 ```
 cargo build --release -p calvard-tool
 ```
@@ -232,8 +223,6 @@ cargo build --release -p calvard-tool
 Программы появятся в `target\release`. `data.dat` для CalvardCompare в репозитории нет, потому что в нём картинки из игр; он лежит в архивах релиза. Без него значки и портреты не показываются.
 
 ## Авторы
-
-CalvardTool и CalvardCompare сделали **XaT** ([Xat045](https://github.com/Xat045)) и **Kolendi** ([Kolendi7](https://github.com/Kolendi7)).
 
 В папке `libs` лежат изменённые копии этих библиотек. Вся заслуга за них принадлежит их авторам:
 
@@ -243,7 +232,3 @@ CalvardTool и CalvardCompare сделали **XaT** ([Xat045](https://github.co
 - [Lucide](https://lucide.dev): значки интерфейса, см. [лицензию](tool/src/icons/LICENSE).
 
 The Legend of Heroes и все материалы игр принадлежат Nihon Falcom. Это неофициальный фанатский проект, для работы нужны ваши собственные копии игр.
-
-## Лицензия
-
-Код проекта распространяется по [лицензии MIT](LICENSE). Библиотеки в папке `libs` остаются работой их авторов (см. [Авторы](#авторы)), значки интерфейса — по [лицензии Lucide](tool/src/icons/LICENSE).

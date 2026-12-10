@@ -1,4 +1,4 @@
-CalvardCompare 0.1: translation compare for Trails through Daybreak, Daybreak II, Trails beyond the Horizon
+CalvardCompare 0.3: translation compare for Trails through Daybreak, Daybreak II, Trails beyond the Horizon
 
 WHAT IT DOES
   Shows the text of two languages side by side, line by line (Japanese, English or Russian, in any pair,
@@ -35,7 +35,7 @@ WHAT IT DOES
     folders, the folder name) and, failing that, by how well script commands match. If it's wrong, use 'Show anyway'.
   • Lines are matched by script structure, not by number: an extra line doesn't shift the others.
     Large scenes are matched first by script functions, then by commands and the line's leading tag (<k>, <KR>…).
-    '— empty —' means this language has no such line. '-DO NOT TOUCH-' means there is text, but it's a service name
+    '- none -' means this language has no such line. '-DO NOT TOUCH-' means there is text, but it's a service name
     (TXT_SAVE_NIGHTMARE, chr0000_c15), and editing it breaks the game; the name itself is next to it in gray.
   • In the Daybreak translation, where a function's text is written twice ("calls { … } { … }"), the Russian copy is shown.
   • Column language. If a folder has both English and Japanese text (the game folder, or a project with

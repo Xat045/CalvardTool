@@ -10,13 +10,19 @@ use calvard_tool::{leprintln, lformat, lprintln};
 #[allow(unused_imports)]
 use calvard_tool::lang::tr;
 
+#[allow(unused_macros)]
+macro_rules! trf {
+	($ru:literal, $en:literal $(, $a:expr)* $(,)?) => {
+		if crate::gui_common::ui_en() { format!($en $(, $a)*) } else { format!($ru $(, $a)*) }
+	};
+}
 mod gui_common;
 mod extra;
 mod calvard_compare_gui;
 mod calvard_buttons;
 
 fn main() {
-	// extra::init(); // проверка данных секретного окна при запуске — отключена, не удалять
+	calvard_tool::crash::install("CalvardCompare", env!("VER_CALVARDCOMPARE"));
 	let args: Vec<String> = std::env::args().skip(1).collect();
 	if args.is_empty() && (cfg!(windows) || std::env::var("KISEKI_GUI").is_ok()) {
 		calvard_compare_gui::run_main();
@@ -34,6 +40,12 @@ fn main() {
 	}
 	use calvard_tool::calvard::compare;
 	compare::EXACT.store(std::env::var("WHOLE").is_ok(), std::sync::atomic::Ordering::Relaxed);
+	for a in &args[..2] {
+		if !std::path::Path::new(a).exists() {
+			leprintln!("нет папки или файла: {a}", "no such folder or file: {a}");
+			std::process::exit(1);
+		}
+	}
 	let t = std::time::Instant::now();
 	let cache = std::env::var("KC_CACHE").ok().map(std::path::PathBuf::from);
 	let d = compare::load_cached(args[0].as_ref(), args[1].as_ref(), &|_, _| {}, cache.as_deref());
@@ -59,7 +71,7 @@ fn main() {
 		let mut by: std::collections::BTreeMap<(usize, String), usize> = Default::default();
 		for f in &r.findings { *by.entry((f.cat, f.what.clone())).or_default() += 1; }
 		lprintln!("проверено {}, находок {}", "checked {}, findings {}", r.checked, r.findings.len());
-		for (c, (t, _, _)) in calvard_tool::calvard::checks::cats().iter().enumerate() {
+		for (c, (t, _, _)) in calvard_tool::calvard::checks::CATS.iter().enumerate() {
 			lprintln!("  раздел {c} «{t}»: {}", "  section {c} '{t}': {}", r.findings.iter().filter(|f| f.cat == c).count());
 		}
 		let mut v: Vec<_> = by.into_iter().collect();

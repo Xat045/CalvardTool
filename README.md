@@ -22,7 +22,6 @@ Both programs need Windows and a graphics card with OpenGL 2 or later. They may 
 - [Command line](#command-line)
 - [Building from source](#building-from-source)
 - [Credits](#credits)
-- [License](#license)
 
 ## Screenshots
 
@@ -32,15 +31,9 @@ CalvardTool:
 
 ![Choosing what to decompile](docs/screenshot_tool_files.jpg)
 
-![Choosing the file format: textures, tables, files without text](docs/screenshot_tool_format.jpg)
-
-![Choosing the project folder structure](docs/screenshot_tool_folders.jpg)
-
 CalvardCompare:
 
 ![Comparing two languages line by line](docs/screenshot_compare.jpg)
-
-![Japanese text next to the translation, switched with the JP | EN buttons](docs/screenshot_compare_jp.jpg)
 
 ![Translation checks](docs/screenshot_checks.jpg)
 
@@ -221,8 +214,6 @@ CalvardCompare <English folder> <Russian folder> <word>
 
 You need Windows, [Rust](https://rustup.rs) and Visual Studio Build Tools with a Windows SDK. The toolchain version is set in `rust-toolchain.toml`.
 
-The source code has comments in English and Russian that explain what each part does.
-
 ```
 cargo build --release -p calvard-tool
 ```
@@ -230,8 +221,6 @@ cargo build --release -p calvard-tool
 The programs appear in `target\release`. CalvardCompare's `data.dat` is not in the repository because it holds images taken from the games; it is included in the release archives. Without it, the icons and portraits are not shown.
 
 ## Credits
-
-CalvardTool and CalvardCompare are made by **XaT** ([Xat045](https://github.com/Xat045)) and **Kolendi** ([Kolendi7](https://github.com/Kolendi7)).
 
 This project includes modified copies of these libraries in the `libs` folder. All credit for them goes to their authors:
 
@@ -241,7 +230,3 @@ This project includes modified copies of these libraries in the `libs` folder. A
 - [Lucide](https://lucide.dev): interface icons, see [the license](tool/src/icons/LICENSE).
 
 The Legend of Heroes and all game assets belong to Nihon Falcom. This is an unofficial fan project, and you need your own copy of the games.
-
-## License
-
-The code of this project is released under the [MIT license](LICENSE). The libraries in `libs` remain the work of their authors (see [Credits](#credits)), and the interface icons are under the [Lucide license](tool/src/icons/LICENSE).
